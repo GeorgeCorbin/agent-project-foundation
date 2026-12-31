@@ -23,7 +23,7 @@ Read the repository `README.md`, `checks.json`, applicable directory instruction
 ## Project notes
 
 - **Product goal**: Reusable multi-agent project foundation with portable workflow adapters, lifecycle hooks, curated skills, and stack-agnostic quality/coverage gates.
-- **Key directories**: `tools/` (workflow CLI, hooks, quality checks), `.agents/` (Antigravity agents, hooks, canonical skills), `.claude/` (workflow sources, settings, shared logs), `.githooks/` (Git enforcement hooks), `tests/` (self-test suite).
+- **Key directories**: `tools/` (workflow CLI, hooks, quality checks), `.agents/` (Antigravity agents, hooks, canonical skills), `packs/` (optional domain packs such as `mobile`, installed only for matching project types), `.claude/` (workflow sources, settings, shared logs), `.githooks/` (Git enforcement hooks), `tests/` (self-test suite).
 - **Supported environments**: macOS / Linux / CI with Python 3.9+ (zero third-party runtime dependencies for core tooling); auto-detects Node/TS, Python, Go, and Rust stacks when added.
 - **Build / sync commands**: `python3 tools/workflow.py sync` (regenerate client adapters and synced skills), `bash scripts/install-hooks.sh` (wire Git hooks).
 - **Check / test commands**: `python3 tools/checks/runner.py --mode full` (full lint, secret scan, file-size ratchet, workflow check, tests, and coverage gate).

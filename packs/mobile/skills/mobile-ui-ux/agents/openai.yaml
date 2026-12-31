@@ -1,0 +1,4 @@
+interface:
+  display_name: "Mobile UI and UX"
+  short_description: "Design and review adaptive mobile app interfaces"
+  default_prompt: "Use $mobile-ui-ux to review this mobile screen and recommend concrete improvements to layout, behavior and accessibility."

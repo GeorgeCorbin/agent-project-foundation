@@ -3,10 +3,11 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
 
-from tools import workflow
+from tools import packs, workflow
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -131,6 +132,101 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(workflow.main(["check", str(target)]), 1)
             self.assertEqual(workflow.main(["sync", str(target)]), 0)
             self.assertEqual(workflow.main(["check", str(target)]), 0)
+
+    def test_non_mobile_install_and_init_exclude_mobile_pack_completely(self) -> None:
+        # Foundation default has mobile pack stored in packs/mobile, NOT active in .agents/skills
+        self.assertFalse((REPO_ROOT / ".agents/skills/mobile-ui-ux").exists())
+        self.assertIn("mobile", packs.list_available_packs(REPO_ROOT))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            web_repo = Path(tmp) / "web-api"
+            web_repo.mkdir()
+            (web_repo / "package.json").write_text('{"dependencies": {"express": "5.0.0"}}', encoding="utf-8")
+
+            # Default install and --pack auto both skip mobile on a non-mobile repo
+            self.assertEqual(workflow.main(["install", str(web_repo), "--pack", "auto"]), 0)
+            self.assertFalse((web_repo / ".agents/skills/mobile-ui-ux").exists())
+            self.assertFalse((web_repo / ".claude/skills/mobile-ui-ux").exists())
+
+            # Template init for non-mobile with --prune-packs removes packs/ and leaves zero mobile files
+            shutil.copytree(REPO_ROOT / "packs", web_repo / "packs")
+            self.assertEqual(
+                workflow.main(
+                    [
+                        "init",
+                        str(web_repo),
+                        "--name",
+                        "Web API",
+                        "--goal",
+                        "REST backend",
+                        "--prune-packs",
+                    ]
+                ),
+                0,
+            )
+            self.assertFalse((web_repo / "packs").exists())
+            self.assertFalse((web_repo / ".agents/skills/mobile-ui-ux").exists())
+            self.assertEqual(workflow.main(["check", str(web_repo)]), 0)
+
+    def test_mobile_pack_auto_detect_init_and_enable_disable_lifecycle(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            mobile_repo = Path(tmp) / "yardage-app"
+            mobile_repo.mkdir()
+            (mobile_repo / "app.json").write_text('{"expo": {"name": "Yardage"}}', encoding="utf-8")
+
+            # --pack auto detects Expo mobile app and installs mobile-ui-ux + toolkit assets
+            self.assertTrue(packs.detect_mobile_signals(mobile_repo))
+            self.assertEqual(workflow.main(["install", str(mobile_repo), "--pack", "auto"]), 0)
+            self.assertTrue((mobile_repo / ".agents/skills/mobile-ui-ux/SKILL.md").is_file())
+            self.assertTrue(
+                (mobile_repo / ".agents/skills/mobile-ui-ux/references/Mobile-UI-UX.md").is_file()
+            )
+            self.assertTrue(
+                (mobile_repo / ".agents/skills/mobile-ui-ux/assets/Screen-brief.md").is_file()
+            )
+            self.assertTrue(
+                (mobile_repo / ".agents/skills/mobile-ui-ux/assets/Layout-lab.html").is_file()
+            )
+            self.assertTrue(
+                (mobile_repo / ".claude/skills/mobile-ui-ux/assets/Layout-lab.html").is_file()
+            )
+            self.assertEqual(workflow.main(["check", str(mobile_repo)]), 0)
+
+            # Disable removes from both .agents/skills and .claude/skills cleanly
+            self.assertEqual(
+                workflow.main(["pack", "disable", "mobile", "--repo", str(mobile_repo)]), 0
+            )
+            self.assertFalse((mobile_repo / ".agents/skills/mobile-ui-ux").exists())
+            self.assertFalse((mobile_repo / ".claude/skills/mobile-ui-ux").exists())
+            self.assertEqual(workflow.main(["check", str(mobile_repo)]), 0)
+
+            # Template init with --pack mobile --prune-packs activates mobile and removes packs/
+            shutil.copytree(REPO_ROOT / "packs", mobile_repo / "packs")
+            self.assertEqual(workflow.main(["pack", "list", "--repo", str(mobile_repo)]), 0)
+            self.assertEqual(
+                workflow.main(
+                    [
+                        "init",
+                        str(mobile_repo),
+                        "--name",
+                        "Yardage",
+                        "--goal",
+                        "iPhone GPS golf app",
+                        "--stack",
+                        "SwiftUI",
+                        "--pack",
+                        "mobile",
+                        "--prune-packs",
+                    ]
+                ),
+                0,
+            )
+            self.assertFalse((mobile_repo / "packs").exists())
+            self.assertTrue((mobile_repo / ".agents/skills/mobile-ui-ux/SKILL.md").is_file())
+            self.assertTrue((mobile_repo / ".claude/skills/mobile-ui-ux/SKILL.md").is_file())
+            claude_notes = (mobile_repo / ".claude/CLAUDE.md").read_text(encoding="utf-8")
+            self.assertIn("Enabled domain packs**: mobile", claude_notes)
+            self.assertEqual(workflow.main(["check", str(mobile_repo)]), 0)
 
 
 if __name__ == "__main__":

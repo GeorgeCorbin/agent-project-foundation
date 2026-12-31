@@ -6,12 +6,22 @@ import argparse
 import json
 from pathlib import Path
 import re
+import shutil
 import sys
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from tools.hook_configs import derive_hook_configs
+from tools.packs import (
+    collect_pack_files,
+    detect_mobile_signals,
+    disable_pack,
+    enable_pack,
+    list_available_packs,
+    resolve_requested_packs,
+    validate_pack_skills,
+)
 
 ROLES = ("builder", "reviewer", "researcher")
 STATE_FILES = (".claude/tasks.md", ".claude/decisions.md")
@@ -31,6 +41,7 @@ INSTALL_EXTRA_FILES = (
     "tools/__init__.py",
     "tools/workflow.py",
     "tools/hook_configs.py",
+    "tools/packs.py",
 )
 INSTALL_EXTRA_DIRS = ("tools/checks", "tools/hooks", ".agents/skills")
 
@@ -283,10 +294,22 @@ def derive(root: Path) -> dict[str, str]:
 
     files.update(derive_hook_configs())
     files.update(validate_skills(root))
+    validate_pack_skills(root, parse_frontmatter, extract_yaml_scalar)
     return files
 
 
-def collect_install_bundle(source_root: Path) -> dict[str, str]:
+def find_stale_mirrored_skills(root: Path) -> list[Path]:
+    canonical_dir = safe_path(root, ".agents/skills")
+    claude_dir = safe_path(root, ".claude/skills")
+    if not claude_dir.is_dir():
+        return []
+    canonical_names = (
+        {p.name for p in canonical_dir.iterdir() if p.is_dir()} if canonical_dir.is_dir() else set()
+    )
+    return sorted(p for p in claude_dir.iterdir() if p.is_dir() and p.name not in canonical_names)
+
+
+def collect_install_bundle(source_root: Path, pack_names: list[str] | None = None) -> dict[str, str]:
     bundle = derive(source_root)
     for rel in (*SOURCE_FILES, *INSTALL_EXTRA_FILES):
         path = safe_path(source_root, rel)
@@ -300,6 +323,8 @@ def collect_install_bundle(source_root: Path) -> dict[str, str]:
             if item.is_file() and "__pycache__" not in item.parts:
                 rel = item.relative_to(source_root).as_posix()
                 bundle[rel] = item.read_text(encoding="utf-8")
+    if pack_names:
+        bundle.update(collect_pack_files(source_root, pack_names))
     return bundle
 
 
@@ -319,6 +344,8 @@ def cmd_sync(target: Path) -> int:
     for rel in SOURCE_FILES:
         if not safe_path(target, rel).is_file():
             raise SystemExit(f"Missing required source file: {rel}")
+    for stale_dir in find_stale_mirrored_skills(target):
+        shutil.rmtree(stale_dir)
     files = derive(target)
     updated = 0
     for rel, content in sorted(files.items()):
@@ -338,6 +365,7 @@ def cmd_check(target: Path) -> int:
         return 1
 
     config_errors = validate_configs(target)
+    stale_skills = [p.relative_to(target).as_posix() for p in find_stale_mirrored_skills(target)]
     files = derive(target)
     conflicts: list[str] = []
     missing: list[str] = []
@@ -348,9 +376,11 @@ def cmd_check(target: Path) -> int:
         elif not dest.is_file() or dest.read_text(encoding="utf-8") != expected:
             conflicts.append(rel)
 
-    if config_errors or conflicts or missing:
+    if config_errors or stale_skills or conflicts or missing:
         for err in config_errors:
             print(f"Config error: {err}")
+        for stale in stale_skills:
+            print(f"Stale mirrored skill (run 'python3 tools/workflow.py sync'): {stale}")
         for rel in conflicts:
             print(f"Out of sync (run 'python3 tools/workflow.py sync'): {rel}")
         for rel in missing:
@@ -361,8 +391,9 @@ def cmd_check(target: Path) -> int:
     return 0
 
 
-def cmd_install(source_root: Path, target: Path, force: bool) -> int:
-    bundle = collect_install_bundle(source_root)
+def cmd_install(source_root: Path, target: Path, force: bool, requested_packs: list[str] | None = None) -> int:
+    packs = resolve_requested_packs(requested_packs, source_root, target)
+    bundle = collect_install_bundle(source_root, packs)
     conflicts: list[str] = []
     to_write: list[str] = []
     for rel, content in sorted(bundle.items()):
@@ -382,7 +413,10 @@ def cmd_install(source_root: Path, target: Path, force: bool) -> int:
         return 1
     for rel in to_write:
         write_text_file(safe_path(target, rel), bundle[rel], executable=is_executable_rel(rel))
-    print(f"Installed {len(to_write)} files into {target} ({len(bundle)} total in kit).")
+    pack_msg = f" (packs: {', '.join(packs)})" if packs else ""
+    print(f"Installed {len(to_write)} files into {target} ({len(bundle)} total in kit){pack_msg}.")
+    if not requested_packs and detect_mobile_signals(target):
+        print("Tip: mobile app signals detected. Run with '--pack mobile' to include mobile-ui-ux.")
     return 0
 
 
@@ -396,14 +430,30 @@ def cmd_preview(target: Path, out_dir: Path | None) -> int:
     return 0
 
 
-def cmd_init(target: Path, project_name: str, goal: str, stack: str | None) -> int:
+def cmd_init(
+    target: Path,
+    project_name: str,
+    goal: str,
+    stack: str | None,
+    requested_packs: list[str] | None = None,
+    prune_packs: bool = False,
+) -> int:
+    pack_source = target if (target / "packs").is_dir() else repo_root_default()
+    packs = resolve_requested_packs(requested_packs, pack_source, target)
+    for pack in packs:
+        enable_pack(pack_source, target, pack)
+    if prune_packs and (target / "packs").is_dir():
+        shutil.rmtree(target / "packs")
+
     claude_path = safe_path(target, ".claude/CLAUDE.md")
     text = claude_path.read_text(encoding="utf-8")
     stack_note = stack or "Auto-detected via checks.json (Node/TS, Python, Go, Rust)"
+    pack_line = f"- **Enabled domain packs**: {', '.join(packs)}\n" if packs else ""
     new_notes = (
         "## Project notes\n\n"
         f"- **Product goal**: {project_name} — {goal}\n"
         f"- **Primary stack**: {stack_note}\n"
+        f"{pack_line}"
         "- **Key directories**: Update with your source, test, and docs directories.\n"
         "- **Build / sync commands**: `python3 tools/workflow.py sync`, `bash scripts/install-hooks.sh`\n"
         "- **Check / test commands**: `python3 tools/checks/runner.py --mode full`\n"
@@ -424,6 +474,30 @@ def cmd_init(target: Path, project_name: str, goal: str, stack: str | None) -> i
     return cmd_sync(target)
 
 
+def cmd_pack(source_root: Path, target: Path, pack_action: str, pack_name: str | None) -> int:
+    pack_source = target if (target / "packs").is_dir() else source_root
+    if pack_action == "list":
+        available = list_available_packs(pack_source)
+        active_dir = target / ".agents/skills"
+        active = {p.name for p in active_dir.iterdir() if p.is_dir()} if active_dir.is_dir() else set()
+        for name, skills in sorted(available.items()):
+            enabled = all(s in active for s in skills)
+            state = "enabled" if enabled else "optional (not installed)"
+            print(f"{name}: {state} — skills: {', '.join(skills)}")
+        return 0
+    if not pack_name:
+        raise SystemExit("Pack name is required for enable/disable.")
+    if pack_action == "enable":
+        skills = enable_pack(pack_source, target, pack_name)
+        print(f"Enabled pack '{pack_name}' ({', '.join(skills)}).")
+        return cmd_sync(target)
+    if pack_action == "disable":
+        removed = disable_pack(pack_source, target, pack_name)
+        print(f"Disabled pack '{pack_name}' (removed: {', '.join(removed) or 'none'}).")
+        return cmd_sync(target)
+    return 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
@@ -437,6 +511,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_install = sub.add_parser("install", help="Install the workflow foundation into a target repo")
     p_install.add_argument("repo", type=Path, help="Existing target repository directory")
     p_install.add_argument("--force", action="store_true", help="Overwrite differing files")
+    p_install.add_argument(
+        "--pack",
+        action="append",
+        default=[],
+        help="Optional domain pack to include (e.g. 'mobile' or 'auto'; omitted by default)",
+    )
 
     p_preview = sub.add_parser("preview", help="Write derived adapters to a preview folder")
     p_preview.add_argument("repo", nargs="?", type=Path, default=repo_root_default())
@@ -447,13 +527,30 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--name", required=True, help="Project name")
     p_init.add_argument("--goal", required=True, help="One-line project goal")
     p_init.add_argument("--stack", default=None, help="Optional stack description")
+    p_init.add_argument(
+        "--pack",
+        action="append",
+        default=[],
+        help="Optional domain pack to enable (e.g. 'mobile' for iOS/Android apps)",
+    )
+    p_init.add_argument(
+        "--prune-packs",
+        action="store_true",
+        help="Remove unused packs/ directory after initializing a new project",
+    )
+
+    p_pack = sub.add_parser("pack", help="List, enable, or disable optional domain packs")
+    p_pack.add_argument("pack_action", choices=("list", "enable", "disable"))
+    p_pack.add_argument("pack_name", nargs="?", default=None, help="Pack name (e.g. mobile)")
+    p_pack.add_argument("--repo", type=Path, default=repo_root_default(), help="Target repository")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    target = args.repo.expanduser().resolve(strict=True)
+    repo_arg = args.repo
+    target = repo_arg.expanduser().resolve(strict=True)
     if not target.is_dir():
         parser.error(f"Expected a directory: {target}")
     if args.action == "sync":
@@ -461,11 +558,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.action == "check":
         return cmd_check(target)
     if args.action == "install":
-        return cmd_install(repo_root_default(), target, args.force)
+        return cmd_install(repo_root_default(), target, args.force, args.pack)
     if args.action == "preview":
         return cmd_preview(target, args.out)
     if args.action == "init":
-        return cmd_init(target, args.name, args.goal, args.stack)
+        return cmd_init(target, args.name, args.goal, args.stack, args.pack, args.prune_packs)
+    if args.action == "pack":
+        return cmd_pack(repo_root_default(), target, args.pack_action, args.pack_name)
     return 1
 
 

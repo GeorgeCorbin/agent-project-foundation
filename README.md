@@ -22,7 +22,10 @@ Set up this project using the foundation at https://github.com/GeorgeCorbin/agen
 Or run it manually from a template clone:
 
 ```sh
-python3 tools/workflow.py init --name "My App" --goal "One-line product goal"
+# Non-mobile app (omits mobile skills and prunes packs/):
+python3 tools/workflow.py init --name "My App" --goal "One-line product goal" --prune-packs
+# Mobile app (iOS / iPadOS / Android — enables mobile-ui-ux skill + toolkit, then prunes packs/):
+python3 tools/workflow.py init --name "My Mobile App" --goal "One-line product goal" --pack mobile --prune-packs
 make setup
 ```
 
@@ -39,7 +42,10 @@ Add the agent workflow, universal hooks, skills, and code checks from https://gi
 Or run it manually from a clone of this repo:
 
 ```sh
+# Non-mobile repo (default — does NOT install mobile skills):
 python3 tools/workflow.py install "/path/to/your-repo"
+# Mobile repo (or pass --pack auto to auto-detect iOS/Android/Expo/RN/Flutter):
+python3 tools/workflow.py install "/path/to/your-mobile-repo" --pack mobile
 cd "/path/to/your-repo" && bash scripts/install-hooks.sh
 ```
 
@@ -80,7 +86,20 @@ Canonical skills live under `.agents/skills/` and sync to `.claude/skills/`:
 - `security` — Trust-boundary, injection, path-safety, and secret audits.
 - `ratchet-files` — Split oversized files by concept to stay under the token budget.
 - `ship` — Pre-merge and release verification checklist.
-- `bootstrap-project` — First-session onboarding for repos created from this template.
+- `bootstrap-project` — First-session onboarding for new or existing repos (automatically selects or skips optional domain packs).
+
+## Optional Domain Packs (`packs/`)
+
+Domain-specific skills and specs live in [`packs/`](packs/README.md) so **non-matching projects never load or install them** (zero wasted context tokens):
+
+- **`mobile`** (`packs/mobile/skills/mobile-ui-ux/`) — Complete iOS, iPadOS, and Android UI/UX skill + toolkit:
+  - `SKILL.md` — Progressive-disclosure design, implementation, and review workflow.
+  - `references/Mobile-UI-UX.md` — 14-section mobile design specification & acceptance checklist.
+  - `assets/Screen-brief.md` — Reusable screen planning template (copy into `specs/<feature>/`).
+  - `assets/Layout-lab.html` — Offline interactive browser layout & reflow lab.
+  - `agents/openai.yaml` — OpenAI/Codex Agent Skills metadata.
+
+Manage packs anytime with `python3 tools/workflow.py pack list`, `pack enable mobile`, or `pack disable mobile`.
 
 ## Common Commands
 

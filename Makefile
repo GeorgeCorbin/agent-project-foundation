@@ -1,4 +1,4 @@
-.PHONY: setup sync check test coverage hooks detect
+.PHONY: setup sync check test coverage hooks detect packs
 
 setup: hooks sync check
 
@@ -19,3 +19,6 @@ coverage:
 
 detect:
 	python3 tools/checks/runner.py --mode detect
+
+packs:
+	python3 tools/workflow.py pack list

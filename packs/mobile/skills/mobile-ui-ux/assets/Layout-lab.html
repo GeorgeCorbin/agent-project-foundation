@@ -1,0 +1,32 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Layout lab · Mobile UI and UX</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eff1f4;color:#162239;font:16px/1.48 system-ui}main{max-width:1080px;margin:auto;padding:5vw 24px}h1{font-size:clamp(32px,5vw,54px);letter-spacing:-.05em;line-height:1.1;margin:8px 0 18px}small,legend{font-weight:700;color:#126356;letter-spacing:.12em;font-size:12px}section{display:grid;grid-template-columns:300px minmax(0,1fr);gap:40px;margin-top:32px}aside{background:white;padding:24px;border-radius:22px;align-self:start}label{display:block;padding:10px 0;min-height:44px;font-weight:550}label span{float:right;color:#136759}input{accent-color:#146858}input[type=range]{display:block;width:100%;height:44px;margin:0}input[type=checkbox]{width:18px;height:18px;vertical-align:middle;margin:0 10px 0 0}button{background:#18314a;color:white;border:none;border-radius:24px;padding:13px 22px;font:inherit;cursor:pointer;margin-top:12px}p{max-width:68ch;color:#47576e}article{min-width:0}#stage{overflow:auto;background:#dfe5eb;border-radius:24px;padding:26px 12px;max-height:720px}#phone{margin:auto;background:white;border-radius:24px;overflow:hidden;line-height:1.28;overflow-wrap:anywhere}header{padding:26px 16px 20px;font-size:2em;font-weight:700;letter-spacing:-.04em}.row{display:grid;grid-template-columns:56px minmax(0,1fr) 80px;gap:12px;padding:12px 0;margin:0 16px;border-top:1px solid #dce1e8;align-items:baseline}.time{font-weight:650;font-variant-numeric:tabular-nums}.status{font-size:.88em;color:#116454;text-align:end;font-weight:600}.row:first-child .status{color:#96430c}.detail{font-size:.88em;color:#516076;margin-top:4px}.two .row{grid-template-columns:56px minmax(0,1fr);row-gap:4px}.two .status{grid-column:2;text-align:start}.one .row{grid-template-columns:minmax(0,1fr);gap:4px}.one .status{text-align:start}.grid .row>*{outline:1px dashed #16796f;background:#e9f8f5}.grid{background:linear-gradient(to right,#ffe6c8 16px,white 16px calc(100% - 16px),#ffe6c8 0)!important}footer{padding:24px 16px;font-size:.8em;color:#516076}#reason{font-variant-numeric:tabular-nums}h2{font-size:21px;margin:20px 0 0}#reason p{margin:6px 0}#measure{position:fixed;left:0;top:0;visibility:hidden;white-space:nowrap;width:max-content}a{color:#126356}@media(max-width:760px){section{grid-template-columns:1fr;gap:20px}main{padding:24px 14px}aside{padding:16px}label{padding:6px 0}}
+</style>
+<main><small>MOBILE UI AND UX &nbsp; / &nbsp; 04</small><h1>Layout lab</h1><p>Change the space available to an event list. Watch the status move below the title, then the time move above it. Turn on guides to see the margins and column boundaries.</p>
+<section><aside><form id="settings">
+<label>Available width <span aria-hidden="true" id="w"></span><input id="width" type="range" min="280" max="600" step="2" value="390"></label>
+<label>Text scale <span aria-hidden="true" id="s"></span><input id="scale" type="range" min="100" max="220" step="5" value="100"></label>
+<label><input type="checkbox" id="long">Longer labels</label>
+<label><input type="checkbox" id="rtl">Arabic layout</label>
+<label><input type="checkbox" id="grid" checked>Show guides</label>
+<button type="reset">Reset example</button></form>
+<p>Scroll within the preview if it exceeds the window. One browser pixel stands in for one layout point. Text scaling approximates larger type. Verify native metrics, touch and screen reader behavior on device.</p></aside>
+<article><div id="stage" tabindex="0" aria-label="Scrollable layout preview"><div id="phone"><header role="heading" aria-level="2"></header><div id="rows" role="list"></div><footer role="presentation"></footer></div></div><div id="reason" aria-live="polite" aria-atomic="true"></div></article></section><span id="measure"></span></main>
+<script>
+const el=id=>document.getElementById(id),phone=el('phone'),probe=el('measure')
+function draw(){
+let W=+el('width').value,k=el('scale').value/100,ar=el('rtl').checked,long=el('long').checked
+el('width').setAttribute('aria-valuetext',W+' points');el('scale').setAttribute('aria-valuetext',Math.round(k*100)+' percent');el('w').textContent=W+' pt';el('s').textContent=Math.round(k*100)+'%'
+phone.style.width=W+'px';phone.style.fontSize=17*k+'px';phone.dir=ar?'rtl':'ltr';phone.lang=ar?'ar':'en'
+phone.querySelector('header').textContent=ar?'اليوم':'Today'
+phone.querySelector('footer').textContent=ar?'ثلاث فعاليات':'3 events'
+let data=ar?[['١٨ د',long?'مراجعة تصميم التطبيق الجديد':'مراجعة التصميم','١٠:٣٠ · غرفة ٥',long?'تغيّرت القاعة':'تغيير'],['٤٢ د','التخطيط','١٠:٥٤ · الاستوديو','مؤكد'],['٢ س','الغداء','١٢:١٢ · المقهى','مؤكد']]:[['18 min',long?'Quarterly product design review':'Design review','10:30 · Room 5',long?'Room changed':'Changed'],['42 min','Planning','10:54 · Studio','On time'],['2 hr','Lunch','12:12 · Café','On time']]
+function measure(i,size,weight){probe.style.fontVariantNumeric=i===0?'tabular-nums':'normal';probe.lang=phone.lang;probe.dir=phone.dir;probe.style.fontSize=size*k+'px';probe.style.fontWeight=weight;return Math.ceil(Math.max(...data.map(row=>{probe.textContent=row[i];return probe.getBoundingClientRect().width})))}
+let t=measure(0,17,650),v=measure(3,17*.88,600),min=Math.ceil(150*k),full=W-192,split=W-100
+let mode=t>56||split<min?'one':v>80||full<min?'two':'three'
+phone.className=mode+(el('grid').checked?' grid':'')
+el('rows').innerHTML=data.map(([a,b,c,d])=>'<div class="row" role="listitem"><div class="time">'+a+'</div><div><strong>'+b+'</strong><div class="detail">'+c+'</div></div><div class="status">'+d+'</div></div>').join('')
+el('reason').innerHTML='<h2>'+({one:'Stacked layout',two:'Status below the title',three:'Three columns'})[mode]+'</h2><p>Title space in three columns = '+W+' − 32 − 56 − 80 − 24 = <b>'+full+' pt</b>. Preferred title width is '+min+' pt at this scale.</p><p>Longest time needs '+t+' of 56 pt. Longest status needs '+v+' of 80 pt.</p><p>'+ (mode==='one'?'The time no longer fits or the two-column title is too narrow. Stacking leaves '+(W-32)+' pt for each line.':mode==='two'?'The title or status needs more room. Moving status frees 92 pt, leaving '+split+' pt for the title.':'All three columns fit. Longer titles can wrap within the center column.')+'</p>'
+}
+el('settings').oninput=draw;el('settings').onreset=()=>requestAnimationFrame(draw);draw()
+</script></html>
