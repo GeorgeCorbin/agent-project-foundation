@@ -1,0 +1,48 @@
+{
+  "safety-gate": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command|write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ../tools/hooks/safety_gate.py --client antigravity",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "post-edit-check": {
+    "PostToolUse": [
+      {
+        "matcher": "write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ../tools/hooks/post_edit_check.py --client antigravity",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "session-context": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "python3 ../tools/hooks/session_context.py --client antigravity",
+        "timeout": 10
+      }
+    ]
+  },
+  "stop-gate": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python3 ../tools/hooks/stop_gate.py --client antigravity",
+        "timeout": 10
+      }
+    ]
+  }
+}

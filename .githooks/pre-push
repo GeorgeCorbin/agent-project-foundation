@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+cd "$REPO_ROOT"
+
+echo "[pre-push] Running full check suite and test coverage gate..."
+python3 tools/checks/runner.py --mode full --repo "$REPO_ROOT"

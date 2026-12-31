@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  foundation-and-quality:
+    name: Workflow, Hygiene, Tests & Coverage
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Detect project stacks
+        id: stacks
+        run: |
+          python3 tools/checks/runner.py --mode detect
+          echo "has_node=$(test -f package.json && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "has_go=$(test -f go.mod && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "has_rust=$(test -f Cargo.toml && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Node.js (when package.json exists)
+        if: steps.stacks.outputs.has_node == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Node dependencies
+        if: steps.stacks.outputs.has_node == 'true'
+        run: npm ci
+
+      - name: Set up Go (when go.mod exists)
+        if: steps.stacks.outputs.has_go == 'true'
+        uses: actions/setup-go@v5
+        with:
+          go-version: "stable"
+
+      - name: Run full check suite and coverage gate
+        run: python3 tools/checks/runner.py --mode ci

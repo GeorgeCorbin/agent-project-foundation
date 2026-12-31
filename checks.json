@@ -1,0 +1,64 @@
+{
+  "fileSize": {
+    "maxTokens": 8000,
+    "bytesPerToken": 4,
+    "ignoreComment": "@ratchet-files-ignore",
+    "excludePaths": [
+      "package-lock.json",
+      "pnpm-lock.yaml",
+      "yarn.lock",
+      "uv.lock",
+      "poetry.lock",
+      "Cargo.lock",
+      "go.sum"
+    ]
+  },
+  "coverage": {
+    "minLinePercent": 80,
+    "enforce": true,
+    "pythonSourceDirs": [
+      "tools"
+    ]
+  },
+  "secrets": {
+    "enabled": true,
+    "allowlistPaths": [
+      "tests/",
+      "tools/checks/secrets.py",
+      "tools/hooks/safety_gate.py"
+    ]
+  },
+  "commits": {
+    "enforceConventional": true,
+    "allowedTypes": [
+      "feat",
+      "fix",
+      "docs",
+      "style",
+      "refactor",
+      "perf",
+      "test",
+      "build",
+      "ci",
+      "chore",
+      "revert"
+    ]
+  },
+  "stacks": {
+    "autoDetect": true,
+    "override": null
+  },
+  "hooks": {
+    "blockNoVerify": true,
+    "protectedBranches": [
+      "main",
+      "master"
+    ],
+    "protectedFiles": [
+      ".env",
+      ".env.local",
+      ".env.production",
+      ".env.staging"
+    ]
+  }
+}

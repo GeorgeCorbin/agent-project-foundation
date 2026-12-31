@@ -1,0 +1,21 @@
+.PHONY: setup sync check test coverage hooks detect
+
+setup: hooks sync check
+
+hooks:
+	bash scripts/install-hooks.sh
+
+sync:
+	python3 tools/workflow.py sync
+
+check:
+	python3 tools/checks/runner.py --mode full
+
+test:
+	python3 -m unittest discover -s tests -t . -v
+
+coverage:
+	python3 tools/checks/coverage_gate.py
+
+detect:
+	python3 tools/checks/runner.py --mode detect
