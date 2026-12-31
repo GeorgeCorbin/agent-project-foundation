@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stop hook: gently guard against stopping with unreviewed or in-progress tasks."""
+"""Universal Stop hook: guard against stopping with unreviewed or in-progress tasks."""
 from __future__ import annotations
 
 import argparse
@@ -12,19 +12,22 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from tools.checks.config import find_repo_root
+from tools.hooks.adapter import (
+    SUPPORTED_CLIENTS,
+    format_stop_response,
+    normalize_payload,
+    read_stdin_payload,
+    resolve_repo_hint,
+)
 from tools.hooks.session_context import summarize_tasks
 
 
-def evaluate_stop(payload: dict[str, Any], client: str, repo_root: Path) -> tuple[bool, str]:
-    if client == "antigravity":
-        if payload.get("continuationActive"):
-            return False, ""
-        reason = str(payload.get("terminationReason", "NO_TOOL_CALL"))
-        if reason != "NO_TOOL_CALL":
-            return False, ""
-    else:
-        if payload.get("stop_hook_active"):
-            return False, ""
+def evaluate_stop(payload: dict[str, Any], requested_client: str, repo_root: Path) -> tuple[bool, str, str]:
+    event = normalize_payload(payload, requested_client)
+    if event.continuation_active:
+        return False, "", event.client
+    if event.client == "antigravity" and event.termination_reason != "NO_TOOL_CALL":
+        return False, "", event.client
 
     counts = summarize_tasks(repo_root)
     if counts["in_progress"] > 0 or counts["in_review"] > 0:
@@ -33,30 +36,25 @@ def evaluate_stop(payload: dict[str, Any], client: str, repo_root: Path) -> tupl
             f".claude/tasks.md still has {counts['in_progress']} in-progress ([~]) and "
             f"{counts['in_review']} in-review ([?]) task(s). Finish or hand them off "
             "explicitly and update .claude/tasks.md before finishing.",
+            event.client,
         )
-    return False, ""
-
-
-def format_output(should_continue: bool, reason: str, client: str) -> dict[str, Any]:
-    if not should_continue:
-        return {}
-    if client == "antigravity":
-        return {"decision": "continue", "reason": reason}
-    return {"decision": "block", "reason": reason}
+    return False, "", event.client
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--client", choices=("antigravity", "claude"), required=True)
+    parser.add_argument("--client", choices=SUPPORTED_CLIENTS, default="auto")
     args = parser.parse_args(argv)
 
-    raw = sys.stdin.read().strip()
-    payload = json.loads(raw) if raw else {}
-    cwd_hint = payload.get("cwd") or (payload.get("workspacePaths") or [None])[0]
-    repo_root = find_repo_root(Path(cwd_hint) if cwd_hint else None)
-    should_continue, reason = evaluate_stop(payload, args.client, repo_root)
-    print(json.dumps(format_output(should_continue, reason, args.client)))
-    return 0
+    payload = read_stdin_payload()
+    event = normalize_payload(payload, args.client)
+    repo_root = find_repo_root(resolve_repo_hint(event.cwd))
+    should_continue, reason, resolved_client = evaluate_stop(payload, args.client, repo_root)
+    output, code, err_msg = format_stop_response(should_continue, reason, resolved_client)
+    print(json.dumps(output))
+    if err_msg:
+        print(err_msg, file=sys.stderr)
+    return code
 
 
 if __name__ == "__main__":

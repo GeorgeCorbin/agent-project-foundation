@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PostToolUse fast syntax and file-size budget check after file edits."""
+"""Universal PostToolUse fast syntax and file-size budget check across all clients."""
 from __future__ import annotations
 
 import argparse
@@ -7,21 +7,19 @@ import ast
 import json
 from pathlib import Path
 import sys
-from typing import Any
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from tools.checks.config import find_repo_root
 from tools.checks.file_size import check_file
-
-
-def extract_edited_path(payload: dict[str, Any], client: str) -> str:
-    if client == "antigravity":
-        args = (payload.get("toolCall") or {}).get("args") or {}
-        return str(args.get("Path") or "")
-    tool_input = payload.get("tool_input") or {}
-    return str(tool_input.get("file_path") or tool_input.get("path") or "")
+from tools.hooks.adapter import (
+    SUPPORTED_CLIENTS,
+    format_post_edit_response,
+    normalize_payload,
+    read_stdin_payload,
+    resolve_repo_hint,
+)
 
 
 def inspect_edited_file(repo_root: Path, raw_path: str) -> list[str]:
@@ -65,33 +63,20 @@ def inspect_edited_file(repo_root: Path, raw_path: str) -> list[str]:
     return warnings
 
 
-def format_output(warnings: list[str], client: str) -> dict[str, Any]:
-    if not warnings:
-        return {}
-    note = "Post-edit check warnings:\n" + "\n".join(f"- {w}" for w in warnings)
-    if client == "antigravity":
-        return {"overwriteResult": f"Edit applied with warnings:\n{note}"}
-    return {
-        "hookSpecificOutput": {
-            "hookEventName": "PostToolUse",
-            "additionalContext": note,
-        }
-    }
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--client", choices=("antigravity", "claude"), required=True)
+    parser.add_argument("--client", choices=SUPPORTED_CLIENTS, default="auto")
     args = parser.parse_args(argv)
 
-    raw = sys.stdin.read().strip()
-    payload = json.loads(raw) if raw else {}
-    cwd_hint = payload.get("cwd") or (payload.get("workspacePaths") or [None])[0]
-    repo_root = find_repo_root(Path(cwd_hint) if cwd_hint else None)
-    edited_path = extract_edited_path(payload, args.client)
-    warnings = inspect_edited_file(repo_root, edited_path)
-    print(json.dumps(format_output(warnings, args.client)))
-    return 0
+    payload = read_stdin_payload()
+    event = normalize_payload(payload, args.client)
+    repo_root = find_repo_root(resolve_repo_hint(event.cwd))
+    warnings = inspect_edited_file(repo_root, event.file_path)
+    output, code, err_msg = format_post_edit_response(warnings, event.client)
+    print(json.dumps(output))
+    if err_msg:
+        print(err_msg, file=sys.stderr)
+    return code
 
 
 if __name__ == "__main__":

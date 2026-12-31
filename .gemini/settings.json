@@ -1,0 +1,43 @@
+{
+  "hooks": {
+    "BeforeTool": [
+      {
+        "matcher": "run_shell_command|write_file|replace",
+        "sequential": true,
+        "hooks": [
+          {
+            "name": "safety-gate",
+            "type": "command",
+            "command": "python3 tools/hooks/safety_gate.py --client gemini",
+            "timeout": 10000
+          }
+        ]
+      }
+    ],
+    "AfterTool": [
+      {
+        "matcher": "write_file|replace",
+        "hooks": [
+          {
+            "name": "post-edit-check",
+            "type": "command",
+            "command": "python3 tools/hooks/post_edit_check.py --client gemini",
+            "timeout": 10000
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "name": "session-context",
+            "type": "command",
+            "command": "python3 tools/hooks/session_context.py --client gemini",
+            "timeout": 10000
+          }
+        ]
+      }
+    ]
+  }
+}

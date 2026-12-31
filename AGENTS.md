@@ -53,7 +53,7 @@ Read small files and make tiny edits (a few lines) yourself. Do not spawn a suba
 ## Skills & enforcement
 
 - Activate bundled skills under `.agents/skills/` whenever a task matches (`spec`, `review`, `test-coverage`, `refactor`, `security`, `ratchet-files`, `ship`, `bootstrap-project`).
-- Lifecycle hooks (`.agents/hooks.json`, `.claude/settings.json`) and Git hooks (`.githooks/`) enforce safety gates, secret scanning, file-size budgets, conventional commits, and coverage thresholds. Never disable or bypass them (`--no-verify`).
+- Universal lifecycle hooks (`tools/hooks/`, wired automatically to `.agents/hooks.json`, `.claude/settings.json`, `.codex/hooks.json`, `.gemini/settings.json`, `.cursor/hooks.json`, `.devin.md`, and `scripts/agent-hook.sh`) plus Git hooks (`.githooks/`) enforce safety gates, secret scanning, file-size budgets, conventional commits, and coverage thresholds across every coding agent. Never disable or bypass them (`--no-verify`).
 - Keep `checks.json` as the single source of truth for thresholds and protected paths.
 - After editing `.claude/CLAUDE.md`, `.claude/agents/*.md`, or `.agents/skills/*/SKILL.md`, run `python3 tools/workflow.py sync` and verify with `python3 tools/workflow.py check`.
 

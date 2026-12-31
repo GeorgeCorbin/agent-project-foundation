@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "hooks": {
+    "beforeShellExecution": [
+      {
+        "command": "python3 tools/hooks/safety_gate.py --client cursor",
+        "failClosed": true
+      }
+    ],
+    "afterFileEdit": [
+      {
+        "command": "python3 tools/hooks/post_edit_check.py --client cursor"
+      }
+    ],
+    "stop": [
+      {
+        "command": "python3 tools/hooks/stop_gate.py --client cursor"
+      }
+    ]
+  }
+}

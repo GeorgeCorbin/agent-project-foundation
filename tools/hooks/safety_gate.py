@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""PreToolUse safety gate for Antigravity and Claude Code."""
+"""Universal PreToolUse safety gate across Antigravity, Claude, Codex, Gemini CLI, Cursor, and generic clients."""
 from __future__ import annotations
 
 import argparse
-import json
 from pathlib import Path
 import re
 import sys
@@ -14,6 +13,15 @@ if __package__ in (None, ""):
 
 from tools.checks.config import find_repo_root, load_config
 from tools.checks.secrets import scan_text
+from tools.hooks.adapter import (
+    SHELL_TOOLS,
+    SUPPORTED_CLIENTS,
+    WRITE_TOOLS,
+    format_pre_tool_response,
+    normalize_payload,
+    read_stdin_payload,
+    resolve_repo_hint,
+)
 
 DENY_COMMAND_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
@@ -66,14 +74,11 @@ ASK_COMMAND_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"pip3?\s+install\s+[^-\s]|uv\s+add\s+[^-\s]|cargo\s+add\s+[^-\s]|go\s+get\s+[^-\s])"
         ),
     ),
+    (
+        "Deleting a git branch requires explicit approval",
+        re.compile(r"\bgit\s+(?:branch\s+-D\s+|push\b[^\n]*--delete\b)"),
+    ),
 )
-
-
-def extract_tool_info(payload: dict[str, Any], client: str) -> tuple[str, dict[str, Any]]:
-    if client == "antigravity":
-        tc = payload.get("toolCall") or {}
-        return str(tc.get("name", "")), dict(tc.get("args") or {})
-    return str(payload.get("tool_name", "")), dict(payload.get("tool_input") or {})
 
 
 def evaluate_command(command: str, config: dict[str, Any]) -> tuple[str, str]:
@@ -118,6 +123,12 @@ def evaluate_file_write(
             f"Blocked: writing to protected file '{base}' is not allowed without manual edit.",
         )
 
+    if base == "checks.json" and hooks_cfg.get("askOnChecksConfigEdit", True):
+        return (
+            "ask",
+            "Approval required: editing checks.json can alter coverage or safety thresholds.",
+        )
+
     allowlist = list(config.get("secrets", {}).get("allowlistPaths", []))
     is_allowlisted = any(
         norm.endswith(entry.rstrip("/")) or f"/{entry}" in f"/{norm}" for entry in allowlist
@@ -134,59 +145,38 @@ def evaluate_file_write(
     return ("allow", "")
 
 
-def evaluate_payload(payload: dict[str, Any], client: str, repo_root: Path) -> tuple[str, str]:
+def evaluate_payload(payload: dict[str, Any], requested_client: str, repo_root: Path) -> tuple[str, str, str]:
     config = load_config(repo_root)
-    tool_name, args = extract_tool_info(payload, client)
-    lowered = tool_name.lower()
+    event = normalize_payload(payload, requested_client)
+    lowered = event.tool_name.lower()
 
-    if lowered in ("run_command", "bash"):
-        cmd = str(args.get("CommandLine") or args.get("command") or "")
-        return evaluate_command(cmd, config)
+    if lowered in SHELL_TOOLS or (not lowered and event.command):
+        decision, reason = evaluate_command(event.command, config)
+        return decision, reason, event.client
 
-    if lowered in ("write_file", "edit_file", "write", "edit", "multiedit"):
-        path = str(args.get("Path") or args.get("file_path") or args.get("path") or "")
-        content_parts = [
-            str(args.get("Content") or ""),
-            str(args.get("Replacement") or ""),
-            str(args.get("content") or ""),
-            str(args.get("new_string") or ""),
-        ]
-        for edit in args.get("Edits") or args.get("edits") or []:
-            if isinstance(edit, dict):
-                content_parts.append(str(edit.get("Replacement") or edit.get("new_string") or ""))
-        return evaluate_file_write(path, "\n".join(content_parts), config)
+    if lowered in WRITE_TOOLS or (not lowered and event.file_path):
+        decision, reason = evaluate_file_write(event.file_path, event.content, config)
+        return decision, reason, event.client
 
-    return ("allow", "")
-
-
-def format_output(decision: str, reason: str, client: str) -> dict[str, Any]:
-    if client == "antigravity":
-        if decision == "allow":
-            return {"decision": "allow"}
-        return {"decision": decision, "reason": reason}
-    if decision == "allow":
-        return {}
-    return {
-        "hookSpecificOutput": {
-            "hookEventName": "PreToolUse",
-            "permissionDecision": decision,
-            "permissionDecisionReason": reason,
-        }
-    }
+    return "allow", "", event.client
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--client", choices=("antigravity", "claude"), required=True)
+    parser.add_argument("--client", choices=SUPPORTED_CLIENTS, default="auto")
     args = parser.parse_args(argv)
 
-    raw = sys.stdin.read().strip()
-    payload = json.loads(raw) if raw else {}
-    cwd_hint = payload.get("cwd") or (payload.get("workspacePaths") or [None])[0]
-    repo_root = find_repo_root(Path(cwd_hint) if cwd_hint else None)
-    decision, reason = evaluate_payload(payload, args.client, repo_root)
-    print(json.dumps(format_output(decision, reason, args.client)))
-    return 0
+    payload = read_stdin_payload()
+    event = normalize_payload(payload, args.client)
+    repo_root = find_repo_root(resolve_repo_hint(event.cwd))
+    decision, reason, resolved_client = evaluate_payload(payload, args.client, repo_root)
+    output, code, err_msg = format_pre_tool_response(decision, reason, resolved_client)
+    import json
+
+    print(json.dumps(output))
+    if err_msg:
+        print(err_msg, file=sys.stderr)
+    return code
 
 
 if __name__ == "__main__":

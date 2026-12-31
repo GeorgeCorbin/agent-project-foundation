@@ -1,13 +1,13 @@
 # Agent Project Foundation
 
-A reusable, language-agnostic project template and multi-client agent workflow with real lifecycle hooks, curated engineering skills, Git hooks, test coverage gates, and CI.
+A reusable, language-agnostic project template and multi-client agent workflow with universal lifecycle hooks, curated engineering skills, Git hooks, test coverage gates, and CI.
 
 ## Principles
 
-- **Single source of truth**: Edit `.claude/CLAUDE.md`, `.claude/agents/*.md`, `.agents/skills/*/SKILL.md`, and `checks.json`. Run `python3 tools/workflow.py sync` to regenerate every client adapter (`AGENTS.md`, `GEMINI.md`, Antigravity, Claude Code, Codex, Cursor, Gemini CLI, GitHub Copilot, OpenCode) with zero drift.
-- **Enforcement over prompt hopes**: Prompt instructions are backed by runtime agent lifecycle hooks (`.agents/hooks.json`, `.claude/settings.json`), Git hooks (`.githooks/`), and GitHub Actions CI.
+- **Single source of truth**: Edit `.claude/CLAUDE.md`, `.claude/agents/*.md`, `.agents/skills/*/SKILL.md`, and `checks.json`. Run `python3 tools/workflow.py sync` to regenerate every client adapter, hook config, and mirrored skill with zero drift.
+- **Universal enforcement over prompt hopes**: One shared Python hook engine (`tools/hooks/`) powers native lifecycle hooks for Antigravity, Claude Code, Codex, Gemini CLI, and Cursor, plus a universal CLI wrapper (`scripts/agent-hook.sh`) and `.devin.md` playbook for Devin, OpenCode, Cline, Kiro, and future agents — backed universally by Git hooks (`.githooks/`) and GitHub Actions CI.
 - **Independent review**: The main session plans and coordinates; **builder** implements and tests; a separate **reviewer** independently verifies and runs checks; **researcher** investigates strictly read-only.
-- **Zero-dependency core**: All workflow, hook, secret-scan, file-size ratchet, and Python coverage checks run on Python 3.9+ stdlib alone, while automatically engaging Node/TS, Python, Go, and Rust toolchains when present.
+- **Zero-dependency core**: Workflow sync, hooks, secret scanning, file-size ratchet, and Python coverage run on Python 3.9+ stdlib alone, while auto-detecting Node/TS, Python, Go, and Rust toolchains when present.
 
 ## Quick Start
 
@@ -31,14 +31,29 @@ cd "/path/to/your-repo" && bash scripts/install-hooks.sh
 
 Existing `.claude/tasks.md` and `.claude/decisions.md` logs are preserved; differing files fail safely unless `--force` is passed.
 
+## Supported Agents & Universal Hooks
+
+All native hook files are generated from `tools/hook_configs.py` and invoke the shared `tools/hooks/` engine (which also supports `--client auto` for future JSON-hook clients):
+
+| Client | Instructions & Roles | Lifecycle Hooks / Enforcement |
+| --- | --- | --- |
+| **Google Antigravity** | `AGENTS.md`, `.agents/agents/*.md`, `.agents/skills/` | `.agents/hooks.json` (`PreToolUse`, `PostToolUse`, `SessionStart`, `Stop`) |
+| **Claude Code** | `.claude/CLAUDE.md`, `.claude/agents/*.md`, `.claude/skills/` | `.claude/settings.json` (`PreToolUse`, `PostToolUse`, `SessionStart`, `Stop`) |
+| **OpenAI Codex CLI** | `AGENTS.md`, `.codex/config.toml`, `.codex/agents/*.toml` | `.codex/hooks.json` (`PreToolUse`, `PostToolUse`; review/trust via `/hooks`) |
+| **Devin AI** | `AGENTS.md`, `.devin.md`, `.agents/skills/`, `.env.example` | `scripts/agent-hook.sh` + `.githooks/` (auto-enforced on commit/push) |
+| **Gemini CLI** | `GEMINI.md`, `.gemini/agents/*.md` | `.gemini/settings.json` (`BeforeTool`, `AfterTool`, `SessionStart`) |
+| **Cursor** | `AGENTS.md`, `.cursor/agents/*.md` | `.cursor/hooks.json` (`beforeShellExecution`, `afterFileEdit`, `stop`) |
+| **GitHub Copilot** | `.github/copilot-instructions.md`, `.github/agents/*.agent.md` | `scripts/agent-hook.sh` + `.githooks/` + GitHub Actions CI |
+| **OpenCode / Cline / Kiro / Future** | `AGENTS.md`, `.opencode/agents/*.md`, `.agents/skills/` | `scripts/agent-hook.sh` + `--client auto` + `.githooks/` |
+
 ## Enforcement Layers
 
 | Layer | Config | What it enforces |
 | --- | --- | --- |
-| **Agent lifecycle hooks** | `.agents/hooks.json`, `.claude/settings.json` | Blocks destructive commands, `--no-verify`, force-push to protected branches, and secret writes; prompts on deploys/migrations/deps; runs post-edit syntax + file-size checks; injects task status on session start; guards stopping with open `[~]`/`[?]` tasks. |
+| **Universal agent hooks** | `tools/hooks/`, `scripts/agent-hook.sh`, client hook configs | Blocks destructive commands, `--no-verify`, force-push to protected branches, `.env`/`.git/` edits, and hardcoded secrets; prompts on deploys, migrations, branch deletion, new deps, and `checks.json` edits; runs post-edit syntax + file-size checks; injects startup context; guards stopping with `[~]`/`[?]` tasks. |
 | **Git hooks** | `.githooks/` (`scripts/install-hooks.sh`) | `pre-commit` (workflow drift, secrets, file-size ratchet, fast linters), `commit-msg` (Conventional Commits), `pre-push` (full suite + coverage gate). |
-| **Quality & coverage gates** | `checks.json`, `tools/checks/` | Configurable line-coverage floor (`80%` default), 8,000-token file-size ratchet, secret scanner, and auto-detected stack linters/tests (Python, Node/TS, Go, Rust). |
-| **CI & repo hygiene** | `.github/workflows/ci.yml` | Runs workflow check, secret scan, file-size audit, stack linters, tests, and coverage gate on every push and PR. |
+| **Quality & coverage gates** | `checks.json`, `tools/checks/` | Configurable line-coverage floor (`80%` default), 8,000-token file-size ratchet, secret & DB-credential scanner, and auto-detected stack linters/tests (Python, Node/TS, Go, Rust). |
+| **CI & repo hygiene** | `.github/workflows/ci.yml` | Runs workflow check, hook wrapper check, secret scan, file-size audit, stack linters, tests, and coverage gate on every push and PR. |
 
 ## Bundled Core Skills
 
@@ -57,11 +72,11 @@ Canonical skills live under `.agents/skills/` and sync to `.claude/skills/`:
 
 ```sh
 make setup      # Install git hooks, sync adapters/skills, and run full checks
-make sync       # Regenerate all client adapters and mirrored skills
+make sync       # Regenerate all client adapters, hook configs, and mirrored skills
 make check      # Run workflow check, secret scan, file-size ratchet, linters, tests, and coverage
 make test       # Run unit tests directly
 make coverage   # Run test coverage gate only
 make detect     # Show auto-detected stacks
 ```
 
-All thresholds, protected branches/files, and allowlists are controlled in `checks.json`.
+All thresholds, protected branches/files, and allowlists are controlled in `checks.json`. See [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`SECURITY.md`](SECURITY.md) for contribution and security policies.

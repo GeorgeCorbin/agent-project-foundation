@@ -41,6 +41,11 @@ class SecretScanTests(unittest.TestCase):
         self.assertEqual(len(found), 1)
         self.assertEqual(found[0].kind, "AWS Access Key")
 
+        db_leak = "postgres://admin:S3cur3Pr0dPass!@db.prod.internal:5432/app"
+        db_local = "postgres://admin:S3cur3Pr0dPass!@localhost:5432/app"
+        self.assertEqual(len(secrets.scan_text(db_leak, "cfg.py")), 1)
+        self.assertEqual(secrets.scan_text(db_local, "cfg.py"), [])
+
     def test_respects_inline_ignore_and_allowlist(self) -> None:
         token = "ghp_" + "aBcDeFgHiJkLmNoPqRsTuVwXyZ9847261950"
         self.assertEqual(

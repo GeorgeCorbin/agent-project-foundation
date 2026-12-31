@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SessionStart hook: inject concise project workflow status."""
+"""Universal SessionStart hook: inject concise project workflow status."""
 from __future__ import annotations
 
 import argparse
@@ -8,12 +8,18 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-from typing import Any
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from tools.checks.config import find_repo_root
+from tools.hooks.adapter import (
+    SUPPORTED_CLIENTS,
+    format_session_start_response,
+    normalize_payload,
+    read_stdin_payload,
+    resolve_repo_hint,
+)
 
 
 def summarize_tasks(repo_root: Path) -> dict[str, int]:
@@ -55,27 +61,15 @@ def build_summary(repo_root: Path) -> str:
     return " ".join(parts)
 
 
-def format_output(summary: str, client: str) -> dict[str, Any]:
-    if client == "antigravity":
-        return {"injectSteps": [{"systemMessage": {"systemMessage": summary}}]}
-    return {
-        "hookSpecificOutput": {
-            "hookEventName": "SessionStart",
-            "additionalContext": summary,
-        }
-    }
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--client", choices=("antigravity", "claude"), required=True)
+    parser.add_argument("--client", choices=SUPPORTED_CLIENTS, default="auto")
     args = parser.parse_args(argv)
 
-    raw = sys.stdin.read().strip()
-    payload = json.loads(raw) if raw else {}
-    cwd_hint = payload.get("cwd") or (payload.get("workspacePaths") or [None])[0]
-    repo_root = find_repo_root(Path(cwd_hint) if cwd_hint else None)
-    print(json.dumps(format_output(build_summary(repo_root), args.client)))
+    payload = read_stdin_payload()
+    event = normalize_payload(payload, args.client)
+    repo_root = find_repo_root(resolve_repo_hint(event.cwd))
+    print(json.dumps(format_session_start_response(build_summary(repo_root), event.client)))
     return 0
 
 

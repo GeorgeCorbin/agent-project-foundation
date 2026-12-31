@@ -8,18 +8,21 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from tools.hooks import post_edit_check, safety_gate, session_context, stop_gate
+from tools.hooks import cli, post_edit_check, safety_gate, session_context, stop_gate
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
-def run_hook_cli(module: object, argv: list[str], payload: dict[str, object]) -> dict[str, object]:
+def run_hook_cli(
+    module: object, argv: list[str], payload: dict[str, object], expected_rc: int = 0
+) -> dict[str, object]:
     stdin = io.StringIO(json.dumps(payload))
     stdout = io.StringIO()
-    with patch("sys.stdin", stdin), patch("sys.stdout", stdout):
+    stderr = io.StringIO()
+    with patch("sys.stdin", stdin), patch("sys.stdout", stdout), patch("sys.stderr", stderr):
         rc = module.main(argv)  # type: ignore[attr-defined]
-    if rc != 0:
-        raise AssertionError(f"Hook exited with {rc}")
+    if rc != expected_rc:
+        raise AssertionError(f"Hook exited with {rc}, expected {expected_rc} (stderr={stderr.getvalue()!r})")
     return json.loads(stdout.getvalue())
 
 
@@ -50,14 +53,92 @@ class SafetyGateHookTests(unittest.TestCase):
                 f"Expected Claude deny for: {cmd}",
             )
 
-    def test_prompts_on_deploy_migration_and_dependency_add(self) -> None:
-        for cmd in ("wrangler deploy", "alembic upgrade head", "npm install lodash"):
+    def test_prompts_on_deploy_migration_branch_delete_and_dependency_add(self) -> None:
+        for cmd in (
+            "wrangler deploy",
+            "alembic upgrade head",
+            "npm install lodash",
+            "git branch -D old-feature",
+        ):
             ag_out = run_hook_cli(
                 safety_gate,
                 ["--client", "antigravity"],
                 {"cwd": str(REPO_ROOT), "toolCall": {"name": "run_command", "args": {"CommandLine": cmd}}},
             )
             self.assertEqual(ag_out["decision"], "ask", f"Expected ask for: {cmd}")
+
+    def test_universal_adapters_codex_gemini_cursor_and_auto_detection(self) -> None:
+        # Codex returns exit code 2 on deny
+        codex_out = run_hook_cli(
+            safety_gate,
+            ["--client", "codex"],
+            {"cwd": str(REPO_ROOT), "tool_name": "Bash", "tool_input": {"command": "git reset --hard"}},
+            expected_rc=2,
+        )
+        self.assertEqual(codex_out["decision"], "deny")
+
+        # Gemini CLI returns decision + systemMessage with exit 0
+        gemini_out = run_hook_cli(
+            safety_gate,
+            ["--client", "gemini"],
+            {
+                "cwd": str(REPO_ROOT),
+                "hook_event_name": "BeforeTool",
+                "tool_name": "run_shell_command",
+                "tool_input": {"command": "git commit -m 'x' --no-verify"},
+            },
+        )
+        self.assertEqual(gemini_out["decision"], "deny")
+        self.assertIn("--no-verify", gemini_out["systemMessage"])
+
+        # Cursor beforeShellExecution returns permission + exit 2 on deny
+        cursor_out = run_hook_cli(
+            safety_gate,
+            ["--client", "cursor"],
+            {"cwd": str(REPO_ROOT), "command": "rm -rf /"},
+            expected_rc=2,
+        )
+        self.assertEqual(cursor_out["permission"], "deny")
+
+        # Auto-detection handles Antigravity and Cursor payloads transparently
+        auto_ag = run_hook_cli(
+            safety_gate,
+            ["--client", "auto"],
+            {"cwd": str(REPO_ROOT), "toolCall": {"name": "run_command", "args": {"CommandLine": "git status"}}},
+        )
+        self.assertEqual(auto_ag["decision"], "allow")
+
+        auto_cursor = run_hook_cli(
+            safety_gate,
+            ["--client", "auto"],
+            {"cwd": str(REPO_ROOT), "conversation_id": "c1", "command": "git status"},
+        )
+        self.assertEqual(auto_cursor["permission"], "allow")
+
+    def test_prompts_when_editing_checks_json(self) -> None:
+        out = run_hook_cli(
+            safety_gate,
+            ["--client", "antigravity"],
+            {
+                "cwd": str(REPO_ROOT),
+                "toolCall": {
+                    "name": "edit_file",
+                    "args": {"Path": str(REPO_ROOT / "checks.json"), "Replacement": "{}"},
+                },
+            },
+        )
+        self.assertEqual(out["decision"], "ask")
+
+    def test_universal_cli_wrapper_events(self) -> None:
+        stdout = io.StringIO()
+        with patch("sys.stdout", stdout):
+            self.assertEqual(cli.main(["--repo", str(REPO_ROOT), "pre-command", "git status"]), 0)
+            self.assertEqual(cli.main(["--repo", str(REPO_ROOT), "pre-command", "git reset --hard"]), 2)
+            self.assertEqual(cli.main(["--repo", str(REPO_ROOT), "pre-command", "wrangler deploy"]), 3)
+            self.assertEqual(cli.main(["--repo", str(REPO_ROOT), "pre-write", ".env"]), 2)
+            self.assertEqual(cli.main(["--repo", str(REPO_ROOT), "post-edit", "tools/workflow.py"]), 0)
+            self.assertEqual(cli.main(["--repo", str(REPO_ROOT), "session-start"]), 0)
+            self.assertEqual(cli.main(["--repo", str(REPO_ROOT), "stop"]), 0)
 
     def test_allows_safe_commands(self) -> None:
         ag_out = run_hook_cli(

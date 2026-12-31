@@ -9,10 +9,15 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   foundation-and-quality:
     name: Workflow, Hygiene, Tests & Coverage
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -45,6 +50,9 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version: "stable"
+
+      - name: Verify universal hook CLI wrapper
+        run: bash scripts/agent-hook.sh session-start
 
       - name: Run full check suite and coverage gate
         run: python3 tools/checks/runner.py --mode ci

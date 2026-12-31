@@ -50,6 +50,7 @@
   },
   "hooks": {
     "blockNoVerify": true,
+    "askOnChecksConfigEdit": true,
     "protectedBranches": [
       "main",
       "master"

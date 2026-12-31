@@ -24,6 +24,10 @@ SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("Slack Token", re.compile(r"\bxox[baprs]-[0-9]{10,}-[A-Za-z0-9-]{10,}\b")),
     ("Google API Key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
     (
+        "Database URL With Credentials",
+        re.compile(r"\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis)://[^:\s/]+:[^@\s]{8,}@(?!localhost\b|127\.0\.0\.1\b)"),
+    ),
+    (
         "Hardcoded Secret Assignment",
         re.compile(
             r"""(?i)\b(?:api_key|apikey|secret_key|client_secret|access_token|auth_token|private_key|db_password)\b"""

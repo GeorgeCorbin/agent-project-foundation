@@ -55,6 +55,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     },
     "hooks": {
         "blockNoVerify": True,
+        "askOnChecksConfigEdit": True,
         "protectedBranches": ["main", "master"],
         "protectedFiles": [".env", ".env.local", ".env.production", ".env.staging"],
     },

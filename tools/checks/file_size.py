@@ -68,7 +68,9 @@ def is_excluded(rel_path: str, exclude_paths: list[str], attr_patterns: list[str
     return False
 
 
-def has_ignore_pragma(text: str, pragma: str) -> bool:
+def has_ignore_pragma(text: str, pragma: str, rel_path: str = "") -> bool:
+    if Path(rel_path).name == "checks.json":
+        return False
     first_lines = text.splitlines()[:10]
     return any(pragma in line for line in first_lines)
 
@@ -114,7 +116,7 @@ def check_file(
         return None
 
     tokens = estimate_tokens(len(raw_bytes), bpt)
-    if has_ignore_pragma(text, pragma):
+    if has_ignore_pragma(text, pragma, rel_path):
         return FileCheckResult(path=rel_path, tokens=tokens, budget=budget, status="opted_out")
     if tokens <= budget:
         return FileCheckResult(path=rel_path, tokens=tokens, budget=budget, status="ok")

@@ -8,6 +8,11 @@ from pathlib import Path
 import re
 import sys
 
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from tools.hook_configs import derive_hook_configs
+
 ROLES = ("builder", "reviewer", "researcher")
 STATE_FILES = (".claude/tasks.md", ".claude/decisions.md")
 SOURCE_FILES = (
@@ -17,14 +22,15 @@ SOURCE_FILES = (
 )
 INSTALL_EXTRA_FILES = (
     "checks.json",
-    ".agents/hooks.json",
-    ".claude/settings.json",
+    ".env.example",
     ".githooks/pre-commit",
     ".githooks/commit-msg",
     ".githooks/pre-push",
     "scripts/install-hooks.sh",
+    "scripts/agent-hook.sh",
     "tools/__init__.py",
     "tools/workflow.py",
+    "tools/hook_configs.py",
 )
 INSTALL_EXTRA_DIRS = ("tools/checks", "tools/hooks", ".agents/skills")
 
@@ -153,12 +159,15 @@ def validate_skills(root: Path) -> dict[str, str]:
 
 
 def validate_configs(root: Path) -> list[str]:
-    """Validate hooks.json, Claude settings.json, and checks.json if present."""
+    """Validate all client hook configs and checks.json if present."""
     errors: list[str] = []
     json_targets = (
         ("checks.json", ("fileSize", "coverage", "secrets", "hooks")),
         (".agents/hooks.json", ()),
         (".claude/settings.json", ("hooks",)),
+        (".codex/hooks.json", ("hooks",)),
+        (".gemini/settings.json", ("hooks",)),
+        (".cursor/hooks.json", ("version", "hooks")),
     )
     for rel, required_keys in json_targets:
         path = safe_path(root, rel)
@@ -272,6 +281,7 @@ def derive(root: Path) -> dict[str, str]:
             {"mode": "subagent", **({"permissions": guards} if guards else {})},
         )
 
+    files.update(derive_hook_configs())
     files.update(validate_skills(root))
     return files
 

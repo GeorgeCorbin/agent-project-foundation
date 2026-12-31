@@ -25,6 +25,10 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("write_file", builder_ag)
         self.assertIn('model: "pro"', builder_ag)
         self.assertIn(".claude/skills/spec/SKILL.md", derived)
+        self.assertIn(".codex/hooks.json", derived)
+        self.assertIn(".gemini/settings.json", derived)
+        self.assertIn(".cursor/hooks.json", derived)
+        self.assertIn(".devin.md", derived)
 
     def test_install_preserves_existing_state_and_blocks_conflicts(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
