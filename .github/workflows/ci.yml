@@ -47,7 +47,7 @@ jobs:
 
       - name: Set up Go (when go.mod exists)
         if: steps.stacks.outputs.has_go == 'true'
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version: "stable"
 
