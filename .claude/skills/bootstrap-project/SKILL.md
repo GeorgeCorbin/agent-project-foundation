@@ -19,7 +19,7 @@ Configure a freshly created repository from this template in one clean pass.
    - Any non-default thresholds for `checks.json` (e.g., coverage %, file-size budget)
 2. Run the project initializer:
    `python3 tools/workflow.py init --name "<Project Name>" --goal "<Goal>" --stack "<Stack>"`
-3. Update `checks.json` (`coverage.pythonSourceDirs` if adding a Python package like `src/`, or `stacks.override` if needed) and trim/update `README.md` for the new product.
+3. Update `checks.json` (`coverage.pythonSourceDirs` if adding a Python package like `src/`, or `stacks.override` if needed), uncomment the matching grouped ecosystem in `.github/dependabot.yml`, and update `README.md` for the new product.
 4. Install Git hooks across checkouts/worktrees:
    `bash scripts/install-hooks.sh`
 5. Verify everything is green:

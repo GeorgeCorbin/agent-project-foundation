@@ -1,8 +1,100 @@
 version: 2
 updates:
-  - package-ecosystem: "github-actions"
-    directory: "/"
+  - package-ecosystem: github-actions
+    directory: /
     schedule:
-      interval: "weekly"
+      interval: monthly
+      time: "09:00"
+      timezone: America/New_York
+    open-pull-requests-limit: 3
     commit-message:
       prefix: "ci"
+    groups:
+      all-actions-version-updates:
+        applies-to: version-updates
+        patterns:
+          - "*"
+      all-actions-security-updates:
+        applies-to: security-updates
+        patterns:
+          - "*"
+
+  # Uncomment the ecosystem block(s) for your project stack so all updates land in one grouped PR:
+  #
+  # - package-ecosystem: npm
+  #   directory: /
+  #   schedule:
+  #     interval: monthly
+  #     time: "09:00"
+  #     timezone: America/New_York
+  #   open-pull-requests-limit: 5
+  #   versioning-strategy: increase-if-necessary
+  #   commit-message:
+  #     prefix: "chore"
+  #   groups:
+  #     all-npm-version-updates:
+  #       applies-to: version-updates
+  #       patterns:
+  #         - "*"
+  #     all-npm-security-updates:
+  #       applies-to: security-updates
+  #       patterns:
+  #         - "*"
+  #
+  # - package-ecosystem: pip
+  #   directory: /
+  #   schedule:
+  #     interval: monthly
+  #     time: "09:00"
+  #     timezone: America/New_York
+  #   open-pull-requests-limit: 5
+  #   versioning-strategy: increase-if-necessary
+  #   commit-message:
+  #     prefix: "chore"
+  #   groups:
+  #     all-python-version-updates:
+  #       applies-to: version-updates
+  #       patterns:
+  #         - "*"
+  #     all-python-security-updates:
+  #       applies-to: security-updates
+  #       patterns:
+  #         - "*"
+  #
+  # - package-ecosystem: gomod
+  #   directory: /
+  #   schedule:
+  #     interval: monthly
+  #     time: "09:00"
+  #     timezone: America/New_York
+  #   open-pull-requests-limit: 5
+  #   commit-message:
+  #     prefix: "chore"
+  #   groups:
+  #     all-go-version-updates:
+  #       applies-to: version-updates
+  #       patterns:
+  #         - "*"
+  #     all-go-security-updates:
+  #       applies-to: security-updates
+  #       patterns:
+  #         - "*"
+  #
+  # - package-ecosystem: cargo
+  #   directory: /
+  #   schedule:
+  #     interval: monthly
+  #     time: "09:00"
+  #     timezone: America/New_York
+  #   open-pull-requests-limit: 5
+  #   commit-message:
+  #     prefix: "chore"
+  #   groups:
+  #     all-cargo-version-updates:
+  #       applies-to: version-updates
+  #       patterns:
+  #         - "*"
+  #     all-cargo-security-updates:
+  #       applies-to: security-updates
+  #       patterns:
+  #         - "*"

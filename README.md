@@ -13,7 +13,7 @@ A reusable, language-agnostic project template and multi-client agent workflow w
 
 ### 1. Start a new project from this template
 
-Click **Use this template** on GitHub (or clone this repo), then initialize:
+Click **Use this template** on GitHub (or clone this repo), then either run the setup commands yourself or paste the AI starter prompt below into Antigravity, Claude Code, Codex, Devin, Cursor, or any other agent:
 
 ```sh
 python3 tools/workflow.py init --name "My App" --goal "One-line product goal"
@@ -22,7 +22,25 @@ make setup
 
 `make setup` installs worktree-safe Git hooks (`core.hooksPath = .githooks`), syncs all client adapters and skills, and runs the full check and coverage suite.
 
-### 2. Install into an existing repository
+**AI starter prompt — New project:**
+
+```text
+Read AGENTS.md and follow the `bootstrap-project` skill in .agents/skills/bootstrap-project/SKILL.md.
+Set up this new project for me:
+- Project name: <YOUR_PROJECT_NAME>
+- Goal: <ONE_LINE_GOAL>
+- Stack: <e.g. TypeScript + Next.js / Python + FastAPI / Go / Rust>
+
+Please:
+1. Run `python3 tools/workflow.py init` with my project details and update Project notes in `.claude/CLAUDE.md`.
+2. Configure `checks.json` (source directories, coverage floor, file-size budget) and uncomment the matching grouped ecosystem in `.github/dependabot.yml`.
+3. Install Git hooks (`bash scripts/install-hooks.sh`) and run `python3 tools/workflow.py sync`.
+4. Run `python3 tools/checks/runner.py --mode full` and confirm every check and test passes before reporting back.
+```
+
+### 2. Add this foundation to an existing repository
+
+Run the installer from a clone of this repo, or paste the AI starter prompt below inside your existing repository:
 
 ```sh
 python3 tools/workflow.py install "/path/to/your-repo"
@@ -30,6 +48,17 @@ cd "/path/to/your-repo" && bash scripts/install-hooks.sh
 ```
 
 Existing `.claude/tasks.md` and `.claude/decisions.md` logs are preserved; differing files fail safely unless `--force` is passed.
+
+**AI starter prompt — Existing repository:**
+
+```text
+Set up the multi-agent workflow, universal hooks, skills, and code quality checks from https://github.com/GeorgeCorbin/agent-project-foundation in this repository:
+1. Inspect this repository's current tech stack, scripts, CI, and any existing agent/hook configs before modifying files.
+2. Clone `https://github.com/GeorgeCorbin/agent-project-foundation` to a temporary directory outside this repo and run `python3 <temp>/tools/workflow.py install "."` (preserving any existing `.claude/tasks.md` and `.claude/decisions.md`; merge any reported conflicts carefully without losing existing settings).
+3. Update `Project notes` in `.claude/CLAUDE.md` to match this repo's real goal, directories, and build/test commands, then run `python3 tools/workflow.py sync`.
+4. Tune `checks.json` and `.github/dependabot.yml` for this repo's stack (keep grouped monthly updates), install worktree-safe Git hooks with `bash scripts/install-hooks.sh`, and run `python3 tools/checks/runner.py --mode full`.
+5. Report what was installed, any existing oversized files or coverage gaps found, and what checks ran.
+```
 
 ## Supported Agents & Universal Hooks
 
