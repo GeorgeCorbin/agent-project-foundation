@@ -57,6 +57,68 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn(".cursor/hooks.json", derived)
         self.assertIn(".devin.md", derived)
 
+    def test_derive_scopes_debugger_shell_without_edit_across_clients(self) -> None:
+        derived = workflow.derive(self.source)
+        debugger_ag = derived[".agents/agents/debugger.md"]
+        self.assertIn('"run_command"', debugger_ag)
+        self.assertIn('"grep_search"', debugger_ag)
+        self.assertIn('model: "pro"', debugger_ag)
+        self.assertNotIn('"write_file"', debugger_ag)
+        self.assertNotIn('"edit_file"', debugger_ag)
+
+        debugger_gem = derived[".gemini/agents/debugger.md"]
+        self.assertIn('"run_shell_command"', debugger_gem)
+        self.assertNotIn('"write_file"', debugger_gem)
+        self.assertNotIn('"replace"', debugger_gem)
+
+        debugger_gh = derived[".github/agents/debugger.agent.md"]
+        self.assertIn('"execute"', debugger_gh)
+        self.assertNotIn('"edit"', debugger_gh)
+
+        debugger_cursor = derived[".cursor/agents/debugger.md"]
+        self.assertIn("readonly: true", debugger_cursor)
+
+        debugger_oc = derived[".opencode/agents/debugger.md"]
+        self.assertIn('"action": "edit"', debugger_oc)
+        self.assertIn('"effect": "deny"', debugger_oc)
+        self.assertNotIn('"action": "shell"', debugger_oc)
+
+        debugger_codex = derived[".codex/agents/debugger.toml"]
+        self.assertIn("Do not modify project files.", debugger_codex)
+
+    def test_derived_subagents_embed_guidance_without_manager_rules(self) -> None:
+        derived = workflow.derive(self.source)
+        templates = (
+            ".agents/agents/{role}.md",
+            ".codex/agents/{role}.toml",
+            ".gemini/agents/{role}.md",
+            ".github/agents/{role}.agent.md",
+            ".cursor/agents/{role}.md",
+            ".opencode/agents/{role}.md",
+        )
+        for role in workflow.ROLES:
+            for pattern in templates:
+                rel = pattern.format(role=role)
+                content = derived[rel]
+                self.assertIn("Product goal", content, rel)
+                self.assertNotIn("# Orchestrator Manager Rules", content, rel)
+                self.assertNotIn("Read the project rules in AGENTS.md", content, rel)
+                self.assertNotIn("Manage work.", content, rel)
+
+    def test_decisions_log_includes_autonomous_calls_section(self) -> None:
+        for text in (
+            workflow.DEFAULT_DECISIONS_MD,
+            (REPO_ROOT / ".claude/decisions.md").read_text(encoding="utf-8"),
+        ):
+            self.assertIn("## Autonomous calls", text)
+            self.assertIn("## Asks", text)
+            self.assertIn("## Approved standing rules", text)
+
+        agents_md = (REPO_ROOT / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("3-Tier Autonomy Ladder", agents_md)
+        self.assertIn("--mode changed", agents_md)
+        self.assertTrue((REPO_ROOT / ".claude/agents/debugger.md").is_file())
+
     def test_install_preserves_existing_state_and_blocks_conflicts(self) -> None:
         target = self.tmp_root / "target-repo"
         target.mkdir()
@@ -104,8 +166,10 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         claude_md = (target / ".claude/CLAUDE.md").read_text(encoding="utf-8")
         self.assertIn("Pulse API — Low-latency telemetry ingestion", claude_md)
-        self.assertIn("Go + Postgres", claude_md)
+        self.assertIn("- **Supported environments**: Go + Postgres", claude_md)
         self.assertNotIn("old task", (target / ".claude/tasks.md").read_text(encoding="utf-8"))
+        decisions_md = (target / ".claude/decisions.md").read_text(encoding="utf-8")
+        self.assertIn("## Autonomous calls", decisions_md)
         self.assertEqual(workflow.main(["check", str(target)]), 0)
 
     def test_preview_writes_without_touching_target(self) -> None:

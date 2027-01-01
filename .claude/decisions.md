@@ -1,5 +1,10 @@
 # Decisions log
 
+## Autonomous calls
+
+| Date | Decision | Rationale / Repo Evidence |
+| --- | --- | --- |
+
 ## Asks
 
 | Date | Decision | Recommendation | Answer |

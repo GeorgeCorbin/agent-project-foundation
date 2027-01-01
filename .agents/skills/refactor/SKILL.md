@@ -12,13 +12,13 @@ Improve structure while holding observable behavior strictly constant.
 
 ## Workflow
 
-1. Confirm a green test baseline before touching code (`python3 tools/checks/runner.py --mode full`).
+1. Confirm a green test baseline before touching code (`python3 tools/checks/runner.py --mode changed` for targeted checks, or `--mode full` for the baseline gate).
 2. Identify the structural smell: duplicated ownership, parallel abstractions, speculative fallbacks, stale names, or an oversized module owning multiple concepts.
 3. Move to one clear owner per concept:
    - Delete obsolete wrappers, dead flags, and unused compatibility shims instead of layering new adapters on top.
    - Rename stale identifiers everywhere in one pass rather than keeping aliases.
 4. Keep the refactor separate from behavior changes: commit the refactor on its own before adding new features.
-5. Re-run the full check suite to prove zero behavioral drift.
+5. Use `python3 tools/checks/runner.py --mode changed` between edits, then run `--mode full` once at final integration to prove zero behavioral drift.
 
 ## Rules
 

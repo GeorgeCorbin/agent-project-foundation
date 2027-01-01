@@ -6,7 +6,7 @@ A reusable, language-agnostic project template and multi-client agent workflow w
 
 - **Single source of truth**: Edit `.claude/CLAUDE.md`, `.claude/agents/*.md`, `.agents/skills/*/SKILL.md`, and `checks.json`. Run `python3 tools/workflow.py sync` to regenerate every client adapter, hook config, and mirrored skill with zero drift.
 - **Universal enforcement over prompt hopes**: One shared Python hook engine (`tools/hooks/`) powers native lifecycle hooks for Antigravity, Claude Code, Codex, Gemini CLI, and Cursor, plus a universal CLI wrapper (`scripts/agent-hook.sh`) and `.devin.md` playbook for Devin, OpenCode, Cline, Kiro, and future agents — backed universally by Git hooks (`.githooks/`) and GitHub Actions CI.
-- **Independent review**: The main session plans and coordinates; **builder** implements and tests; a separate **reviewer** independently verifies and runs checks; **researcher** investigates strictly read-only.
+- **4 core subagents & independent review**: The main session plans, coordinates, and handles tiny direct edits (`<= 30 lines`, `1–2 files`). **researcher** investigates read-only (no shell), **debugger** reproduces bugs and isolates root causes (shell, no file-edit tools), **builder** implements bounded `Owned files`, and a separate **reviewer** independently verifies (max 2 Builder↔Reviewer rounds).
 - **Zero-dependency core**: Workflow sync, hooks, secret scanning, file-size ratchet, and Python coverage run on Python 3.9+ stdlib alone, while auto-detecting Node/TS, Python, Go, and Rust toolchains when present.
 
 ## Quick Start
@@ -66,6 +66,23 @@ All native hook files are generated from `tools/hook_configs.py` and invoke the 
 | **GitHub Copilot** | `.github/copilot-instructions.md`, `.github/agents/*.agent.md` | `scripts/agent-hook.sh` + `.githooks/` + GitHub Actions CI |
 | **OpenCode / Cline / Kiro / Future** | `AGENTS.md`, `.opencode/agents/*.md`, `.agents/skills/` | `scripts/agent-hook.sh` + `--client auto` + `.githooks/` |
 
+## Core Subagents & Autonomy Ladder
+
+Canonical briefs live in `.claude/agents/*.md` and sync to every client with the shared `# Project guidance` block embedded (omitting `# Orchestrator Manager Rules` to keep subagent context lean):
+
+| Role | Access | Responsibility |
+| --- | --- | --- |
+| **`researcher`** | Read-only, no shell (fast/light model) | Broad lookups, log/config tracing, convention checks (`<= 150 words`). |
+| **`debugger`** | Read + shell, no file-edit tools | Reproduce failing tests/bugs, test up to 3 hypotheses, return root cause + fix seam (`<= 150 words`). |
+| **`builder`** | Read + write + shell | Bounded implementation within `Owned files`; run `--mode changed` inner loop (`<= 150 words`). |
+| **`reviewer`** | Read + shell, no file-edit tools | Independent diff review + targeted checks; `PASS`, `SEND BACK`, or `BLOCKED` (`<= 150 words`, max 2 rounds). |
+
+The manager follows a **3-tier Autonomy Ladder** tracked in `.claude/decisions.md`:
+
+- **Tier 1 — Resolve autonomously (two-way doors, default)**: Resolve reversible engineering choices (layout, internal APIs, error format, test strategy, task splitting) after checking `decisions.md`, `specs/`, and repo conventions; log 1 line under `## Autonomous calls`.
+- **Tier 2 — Defer & batch product ambiguities**: Keep unrelated work moving; batch product/UX questions into one concise ask with a recommended default under `## Asks`.
+- **Tier 3 — Always ask (one-way doors only)**: Deleting files/data/branches, new external dependencies, live DB schema/migrations, prod deploys, paid APIs, lowering `checks.json` thresholds, or unclear goals. Standing rules may be proposed after 2 consistent approvals (never for Tier 3).
+
 ## Enforcement Layers
 
 | Layer | Config | What it enforces |
@@ -106,7 +123,8 @@ Manage packs anytime with `python3 tools/workflow.py pack list`, `pack enable mo
 ```sh
 make setup      # Install git hooks, sync adapters/skills, and run full checks
 make sync       # Regenerate all client adapters, hook configs, and mirrored skills
-make check      # Run workflow check, secret scan, file-size ratchet, linters, tests, and coverage
+make check-changed  # Fast inner-loop checks for changed files (`runner.py --mode changed`)
+make check          # Final gate: workflow check, secrets, file-size ratchet, linters, tests, coverage (`--mode full`)
 make test       # Run unit tests directly
 make coverage   # Run test coverage gate only
 make detect     # Show auto-detected stacks

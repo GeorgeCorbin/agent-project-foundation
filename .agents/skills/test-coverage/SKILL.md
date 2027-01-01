@@ -17,7 +17,7 @@ Pin observable behavior so refactors stay safe and regressions fail loudly.
 3. Write isolated, deterministic tests:
    - Use temporary directories and fresh fixtures; never depend on external network, wall-clock races, or leftover global state.
    - Test through public interfaces rather than reaching into private helpers or mirroring implementation details.
-4. Run the coverage gate (`python3 tools/checks/coverage_gate.py` or `python3 tools/checks/runner.py --mode full`) and inspect uncovered lines.
+4. Iterate fast with `python3 tools/checks/runner.py --mode changed`, then run the final coverage gate (`python3 tools/checks/coverage_gate.py` or `python3 tools/checks/runner.py --mode full`) and inspect uncovered lines.
 5. For every uncovered branch, decide: add a test for the missing behavior, or delete dead/unreachable code.
 
 ## Rules

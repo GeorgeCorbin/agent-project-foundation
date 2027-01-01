@@ -18,7 +18,7 @@ def build_synthetic_foundation(root: Path) -> Path:
         "Describe what actually ran.\n\n# Orchestrator Manager Rules\n\nManage work.\n",
         encoding="utf-8",
     )
-    for role in ("builder", "reviewer", "researcher"):
+    for role in ("builder", "reviewer", "researcher", "debugger"):
         (root / f".claude/agents/{role}.md").write_text(
             f"---\nname: {role}\ndescription: {role} role.\n---\n\nWork as {role}.\n",
             encoding="utf-8",

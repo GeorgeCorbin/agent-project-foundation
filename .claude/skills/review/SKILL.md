@@ -20,9 +20,9 @@ Verify finished work from a fresh perspective. You never edit code during a revi
    - **Security**: injection, auth/authz gaps, secret leaks, unsafe defaults, path traversal.
    - **Tests**: verify tests pin real behavior and failure paths rather than mocking away the logic or gaming coverage.
    - **Simplicity**: flag speculative abstractions, dead fallbacks, and overengineering.
-4. Execute checks independently (`python3 tools/checks/runner.py --mode full` or the stack's test/lint suite). Never rely on the builder's claim alone.
-5. Return a structured verdict under 200 words:
-   - **Verdict**: `PASS` or `SEND BACK`
+4. Execute checks independently (`python3 tools/checks/runner.py --mode changed` or targeted edge-case tests; the manager runs `--mode full` once at final integration). Never rely on the builder's claim alone.
+5. Return a structured verdict (`<= 150 words`):
+   - **Verdict**: `PASS`, `SEND BACK`, or `BLOCKED`
    - **Checks run**: exact commands and results
    - **Findings** (if `SEND BACK`, sorted `[blocker]` → `[important]` → `[nit]`): file, area, concrete defect, and why it matters.
 

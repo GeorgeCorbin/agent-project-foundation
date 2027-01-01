@@ -17,7 +17,7 @@ A source file is over budget when its estimated tokens (`bytes / 4`) exceed `fil
 2. Pick the blocking file (or largest file you are about to modify).
 3. Find natural conceptual seams inside the file — split by responsibility, never by arbitrary line count.
 4. Move each cohesive unit into its own focused module with clean imports, preserving existing public interfaces.
-5. Verify behavior is unchanged (`python3 tools/checks/runner.py --mode full`) and commit the split on its own before making feature edits.
+5. Use `python3 tools/checks/runner.py --mode changed` for fast inner-loop checks while splitting; verify behavior is unchanged with `python3 tools/checks/runner.py --mode full` as the final gate and commit the split on its own before making feature edits.
 
 ## Opting Out
 
