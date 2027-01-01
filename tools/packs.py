@@ -6,6 +6,10 @@ from pathlib import Path
 import shutil
 from typing import Callable
 
+KNOWN_PACK_SKILLS: dict[str, list[str]] = {
+    "mobile": ["mobile-ui-ux"],
+}
+
 MOBILE_PACKAGE_DEPS = frozenset(
     {
         "react-native",
@@ -165,10 +169,10 @@ def enable_pack(source_root: Path, target_root: Path, pack_name: str) -> list[st
 def disable_pack(source_root: Path, target_root: Path, pack_name: str) -> list[str]:
     available = list_available_packs(source_root)
     skill_names = available.get(pack_name)
-    if skill_names is None and pack_name == "mobile":
-        skill_names = ["mobile-ui-ux"]
+    if skill_names is None and not packs_root(source_root).is_dir():
+        skill_names = KNOWN_PACK_SKILLS.get(pack_name)
     if not skill_names:
-        known = ", ".join(sorted(available)) or "none"
+        known = ", ".join(sorted(available or KNOWN_PACK_SKILLS)) or "none"
         raise ValueError(f"Unknown pack '{pack_name}'. Available packs: {known}")
     removed: list[str] = []
     for skill in skill_names:

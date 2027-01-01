@@ -14,6 +14,7 @@ if __package__ in (None, ""):
 
 from tools.hook_configs import derive_hook_configs
 from tools.packs import (
+    KNOWN_PACK_SKILLS,
     collect_pack_files,
     detect_mobile_signals,
     disable_pack,
@@ -437,8 +438,9 @@ def cmd_init(
     stack: str | None,
     requested_packs: list[str] | None = None,
     prune_packs: bool = False,
+    source_override: Path | None = None,
 ) -> int:
-    pack_source = target if (target / "packs").is_dir() else repo_root_default()
+    pack_source = source_override or (target if (target / "packs").is_dir() else repo_root_default())
     packs = resolve_requested_packs(requested_packs, pack_source, target)
     for pack in packs:
         enable_pack(pack_source, target, pack)
@@ -478,11 +480,13 @@ def cmd_pack(source_root: Path, target: Path, pack_action: str, pack_name: str |
     pack_source = target if (target / "packs").is_dir() else source_root
     if pack_action == "list":
         available = list_available_packs(pack_source)
+        pruned = not (pack_source / "packs").is_dir()
+        catalog = available if available else (KNOWN_PACK_SKILLS if pruned else {})
         active_dir = target / ".agents/skills"
         active = {p.name for p in active_dir.iterdir() if p.is_dir()} if active_dir.is_dir() else set()
-        for name, skills in sorted(available.items()):
+        for name, skills in sorted(catalog.items()):
             enabled = all(s in active for s in skills)
-            state = "enabled" if enabled else "optional (not installed)"
+            state = "enabled" if enabled else ("pruned (not installed)" if pruned else "optional (not installed)")
             print(f"{name}: {state} — skills: {', '.join(skills)}")
         return 0
     if not pack_name:
@@ -512,6 +516,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_install.add_argument("repo", type=Path, help="Existing target repository directory")
     p_install.add_argument("--force", action="store_true", help="Overwrite differing files")
     p_install.add_argument(
+        "--source",
+        type=Path,
+        default=repo_root_default(),
+        help="Foundation source directory (defaults to this repo)",
+    )
+    p_install.add_argument(
         "--pack",
         action="append",
         default=[],
@@ -538,11 +548,23 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Remove unused packs/ directory after initializing a new project",
     )
+    p_init.add_argument(
+        "--source",
+        type=Path,
+        default=None,
+        help="Optional pack source directory override",
+    )
 
     p_pack = sub.add_parser("pack", help="List, enable, or disable optional domain packs")
     p_pack.add_argument("pack_action", choices=("list", "enable", "disable"))
     p_pack.add_argument("pack_name", nargs="?", default=None, help="Pack name (e.g. mobile)")
     p_pack.add_argument("--repo", type=Path, default=repo_root_default(), help="Target repository")
+    p_pack.add_argument(
+        "--source",
+        type=Path,
+        default=repo_root_default(),
+        help="Pack source directory when target has pruned packs/",
+    )
     return parser
 
 
@@ -558,13 +580,18 @@ def main(argv: list[str] | None = None) -> int:
     if args.action == "check":
         return cmd_check(target)
     if args.action == "install":
-        return cmd_install(repo_root_default(), target, args.force, args.pack)
+        src = args.source.expanduser().resolve(strict=True)
+        return cmd_install(src, target, args.force, args.pack)
     if args.action == "preview":
         return cmd_preview(target, args.out)
     if args.action == "init":
-        return cmd_init(target, args.name, args.goal, args.stack, args.pack, args.prune_packs)
+        src_override = args.source.expanduser().resolve(strict=True) if args.source else None
+        return cmd_init(
+            target, args.name, args.goal, args.stack, args.pack, args.prune_packs, src_override
+        )
     if args.action == "pack":
-        return cmd_pack(repo_root_default(), target, args.pack_action, args.pack_name)
+        src = args.source.expanduser().resolve(strict=True)
+        return cmd_pack(src, target, args.pack_action, args.pack_name)
     return 1
 
 

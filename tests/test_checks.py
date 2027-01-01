@@ -10,8 +10,6 @@ from unittest.mock import patch
 
 from tools.checks import commit_msg, config, coverage_gate, file_size, runner, secrets
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
-
 
 def init_git_repo(path: Path) -> None:
     subprocess.run(["git", "init", "-q"], cwd=path, check=True)
@@ -117,26 +115,31 @@ class FileSizeRatchetTests(unittest.TestCase):
 
 
 class CommitMessageTests(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo = Path(tmp.name)
+        (self.repo / "checks.json").write_text("{}", encoding="utf-8")
+
     def test_accepts_valid_conventional_and_merge_commits(self) -> None:
-        ok, _ = commit_msg.validate_commit_message("feat(hooks): add pre-commit secret scan", REPO_ROOT)
+        ok, _ = commit_msg.validate_commit_message("feat(hooks): add pre-commit secret scan", self.repo)
         self.assertTrue(ok)
-        ok_break, _ = commit_msg.validate_commit_message("refactor!: drop legacy format", REPO_ROOT)
+        ok_break, _ = commit_msg.validate_commit_message("refactor!: drop legacy format", self.repo)
         self.assertTrue(ok_break)
-        ok_merge, _ = commit_msg.validate_commit_message("Merge branch 'main' into feat", REPO_ROOT)
+        ok_merge, _ = commit_msg.validate_commit_message("Merge branch 'main' into feat", self.repo)
         self.assertTrue(ok_merge)
 
     def test_rejects_invalid_and_empty_messages(self) -> None:
         for bad in ("", "wip", "Fixed stuff", "unknown(core): nope", "feat: " + ("a" * 110)):
-            ok, _ = commit_msg.validate_commit_message(bad, REPO_ROOT)
+            ok, _ = commit_msg.validate_commit_message(bad, self.repo)
             self.assertFalse(ok, f"Expected rejection for: {bad!r}")
 
     def test_cli_reads_message_file(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            msg = Path(tmp) / "COMMIT_EDITMSG"
-            msg.write_text("fix(ci): pin python version\n# comment\n", encoding="utf-8")
-            self.assertEqual(commit_msg.main(["--repo", str(REPO_ROOT), str(msg)]), 0)
-            msg.write_text("bad commit message\n", encoding="utf-8")
-            self.assertEqual(commit_msg.main(["--repo", str(REPO_ROOT), str(msg)]), 1)
+        msg = self.repo / "COMMIT_EDITMSG"
+        msg.write_text("fix(ci): pin python version\n# comment\n", encoding="utf-8")
+        self.assertEqual(commit_msg.main(["--repo", str(self.repo), str(msg)]), 0)
+        msg.write_text("bad commit message\n", encoding="utf-8")
+        self.assertEqual(commit_msg.main(["--repo", str(self.repo), str(msg)]), 1)
 
 
 class RunnerAndCoverageTests(unittest.TestCase):
@@ -171,8 +174,13 @@ class RunnerAndCoverageTests(unittest.TestCase):
             self.assertNotIn(9, lines)
 
     def test_runner_detect_and_precommit_modes(self) -> None:
-        self.assertEqual(runner.main(["--mode", "detect", "--repo", str(REPO_ROOT)]), 0)
-        self.assertEqual(runner.main(["--mode", "pre-commit", "--repo", str(REPO_ROOT)]), 0)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "tools").mkdir()
+            (root / "tools/ok.py").write_text("X = 1\n", encoding="utf-8")
+            (root / "checks.json").write_text("{}", encoding="utf-8")
+            self.assertEqual(runner.main(["--mode", "detect", "--repo", str(root)]), 0)
+            self.assertEqual(runner.main(["--mode", "pre-commit", "--repo", str(root)]), 0)
 
     def test_python_coverage_gate_passes_and_fails_by_threshold(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

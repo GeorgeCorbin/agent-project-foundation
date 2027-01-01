@@ -1,4 +1,4 @@
-"""Behavioral tests for Antigravity and Claude Code lifecycle hooks."""
+"""Behavioral tests for universal lifecycle hooks (isolated from live repository state)."""
 from __future__ import annotations
 
 import io
@@ -10,8 +10,6 @@ from unittest.mock import patch
 
 from tools.hooks import cli, post_edit_check, safety_gate, session_context, stop_gate
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
-
 
 def run_hook_cli(
     module: object, argv: list[str], payload: dict[str, object], expected_rc: int = 0
@@ -22,11 +20,22 @@ def run_hook_cli(
     with patch("sys.stdin", stdin), patch("sys.stdout", stdout), patch("sys.stderr", stderr):
         rc = module.main(argv)  # type: ignore[attr-defined]
     if rc != expected_rc:
-        raise AssertionError(f"Hook exited with {rc}, expected {expected_rc} (stderr={stderr.getvalue()!r})")
+        raise AssertionError(
+            f"Hook exited with {rc}, expected {expected_rc} (stderr={stderr.getvalue()!r})"
+        )
     return json.loads(stdout.getvalue())
 
 
 class SafetyGateHookTests(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo = Path(tmp.name)
+        (self.repo / ".claude").mkdir()
+        (self.repo / ".claude/tasks.md").write_text("- [x] Initial setup\n", encoding="utf-8")
+        (self.repo / "checks.json").write_text("{}", encoding="utf-8")
+        (self.repo / "sample.py").write_text("VALUE = 1\n", encoding="utf-8")
+
     def test_blocks_no_verify_and_destructive_commands_for_both_clients(self) -> None:
         for cmd in (
             "git commit -m 'feat: bypass' --no-verify",
@@ -38,14 +47,14 @@ class SafetyGateHookTests(unittest.TestCase):
             ag_out = run_hook_cli(
                 safety_gate,
                 ["--client", "antigravity"],
-                {"cwd": str(REPO_ROOT), "toolCall": {"name": "run_command", "args": {"CommandLine": cmd}}},
+                {"cwd": str(self.repo), "toolCall": {"name": "run_command", "args": {"CommandLine": cmd}}},
             )
             self.assertEqual(ag_out["decision"], "deny", f"Expected deny for: {cmd}")
 
             claude_out = run_hook_cli(
                 safety_gate,
                 ["--client", "claude"],
-                {"cwd": str(REPO_ROOT), "tool_name": "Bash", "tool_input": {"command": cmd}},
+                {"cwd": str(self.repo), "tool_name": "Bash", "tool_input": {"command": cmd}},
             )
             self.assertEqual(
                 claude_out["hookSpecificOutput"]["permissionDecision"],
@@ -63,26 +72,24 @@ class SafetyGateHookTests(unittest.TestCase):
             ag_out = run_hook_cli(
                 safety_gate,
                 ["--client", "antigravity"],
-                {"cwd": str(REPO_ROOT), "toolCall": {"name": "run_command", "args": {"CommandLine": cmd}}},
+                {"cwd": str(self.repo), "toolCall": {"name": "run_command", "args": {"CommandLine": cmd}}},
             )
             self.assertEqual(ag_out["decision"], "ask", f"Expected ask for: {cmd}")
 
     def test_universal_adapters_codex_gemini_cursor_and_auto_detection(self) -> None:
-        # Codex returns exit code 2 on deny
         codex_out = run_hook_cli(
             safety_gate,
             ["--client", "codex"],
-            {"cwd": str(REPO_ROOT), "tool_name": "Bash", "tool_input": {"command": "git reset --hard"}},
+            {"cwd": str(self.repo), "tool_name": "Bash", "tool_input": {"command": "git reset --hard"}},
             expected_rc=2,
         )
         self.assertEqual(codex_out["decision"], "deny")
 
-        # Gemini CLI returns decision + systemMessage with exit 0
         gemini_out = run_hook_cli(
             safety_gate,
             ["--client", "gemini"],
             {
-                "cwd": str(REPO_ROOT),
+                "cwd": str(self.repo),
                 "hook_event_name": "BeforeTool",
                 "tool_name": "run_shell_command",
                 "tool_input": {"command": "git commit -m 'x' --no-verify"},
@@ -91,27 +98,25 @@ class SafetyGateHookTests(unittest.TestCase):
         self.assertEqual(gemini_out["decision"], "deny")
         self.assertIn("--no-verify", gemini_out["systemMessage"])
 
-        # Cursor beforeShellExecution returns permission + exit 2 on deny
         cursor_out = run_hook_cli(
             safety_gate,
             ["--client", "cursor"],
-            {"cwd": str(REPO_ROOT), "command": "rm -rf /"},
+            {"cwd": str(self.repo), "command": "rm -rf /"},
             expected_rc=2,
         )
         self.assertEqual(cursor_out["permission"], "deny")
 
-        # Auto-detection handles Antigravity and Cursor payloads transparently
         auto_ag = run_hook_cli(
             safety_gate,
             ["--client", "auto"],
-            {"cwd": str(REPO_ROOT), "toolCall": {"name": "run_command", "args": {"CommandLine": "git status"}}},
+            {"cwd": str(self.repo), "toolCall": {"name": "run_command", "args": {"CommandLine": "git status"}}},
         )
         self.assertEqual(auto_ag["decision"], "allow")
 
         auto_cursor = run_hook_cli(
             safety_gate,
             ["--client", "auto"],
-            {"cwd": str(REPO_ROOT), "conversation_id": "c1", "command": "git status"},
+            {"cwd": str(self.repo), "conversation_id": "c1", "command": "git status"},
         )
         self.assertEqual(auto_cursor["permission"], "allow")
 
@@ -120,37 +125,41 @@ class SafetyGateHookTests(unittest.TestCase):
             safety_gate,
             ["--client", "antigravity"],
             {
-                "cwd": str(REPO_ROOT),
+                "cwd": str(self.repo),
                 "toolCall": {
                     "name": "edit_file",
-                    "args": {"Path": str(REPO_ROOT / "checks.json"), "Replacement": "{}"},
+                    "args": {"Path": str(self.repo / "checks.json"), "Replacement": "{}"},
                 },
             },
         )
         self.assertEqual(out["decision"], "ask")
 
-    def test_universal_cli_wrapper_events(self) -> None:
+    def test_universal_cli_wrapper_events_use_isolated_task_state(self) -> None:
         stdout = io.StringIO()
         with patch("sys.stdout", stdout):
-            self.assertEqual(cli.main(["--repo", str(REPO_ROOT), "pre-command", "git status"]), 0)
-            self.assertEqual(cli.main(["--repo", str(REPO_ROOT), "pre-command", "git reset --hard"]), 2)
-            self.assertEqual(cli.main(["--repo", str(REPO_ROOT), "pre-command", "wrangler deploy"]), 3)
-            self.assertEqual(cli.main(["--repo", str(REPO_ROOT), "pre-write", ".env"]), 2)
-            self.assertEqual(cli.main(["--repo", str(REPO_ROOT), "post-edit", "tools/workflow.py"]), 0)
-            self.assertEqual(cli.main(["--repo", str(REPO_ROOT), "session-start"]), 0)
-            self.assertEqual(cli.main(["--repo", str(REPO_ROOT), "stop"]), 0)
+            self.assertEqual(cli.main(["--repo", str(self.repo), "pre-command", "git status"]), 0)
+            self.assertEqual(cli.main(["--repo", str(self.repo), "pre-command", "git reset --hard"]), 2)
+            self.assertEqual(cli.main(["--repo", str(self.repo), "pre-command", "wrangler deploy"]), 3)
+            self.assertEqual(cli.main(["--repo", str(self.repo), "pre-write", ".env"]), 2)
+            self.assertEqual(cli.main(["--repo", str(self.repo), "post-edit", "sample.py"]), 0)
+            self.assertEqual(cli.main(["--repo", str(self.repo), "session-start"]), 0)
+
+            # Completed tasks return 0; active [~] or [?] tasks return 1
+            self.assertEqual(cli.main(["--repo", str(self.repo), "stop"]), 0)
+            (self.repo / ".claude/tasks.md").write_text("- [~] Active work\n", encoding="utf-8")
+            self.assertEqual(cli.main(["--repo", str(self.repo), "stop"]), 1)
 
     def test_allows_safe_commands(self) -> None:
         ag_out = run_hook_cli(
             safety_gate,
             ["--client", "antigravity"],
-            {"cwd": str(REPO_ROOT), "toolCall": {"name": "run_command", "args": {"CommandLine": "python3 -m unittest"}}},
+            {"cwd": str(self.repo), "toolCall": {"name": "run_command", "args": {"CommandLine": "python3 -m unittest"}}},
         )
         self.assertEqual(ag_out["decision"], "allow")
         claude_out = run_hook_cli(
             safety_gate,
             ["--client", "claude"],
-            {"cwd": str(REPO_ROOT), "tool_name": "Bash", "tool_input": {"command": "git status"}},
+            {"cwd": str(self.repo), "tool_name": "Bash", "tool_input": {"command": "git status"}},
         )
         self.assertEqual(claude_out, {})
 
@@ -159,10 +168,10 @@ class SafetyGateHookTests(unittest.TestCase):
             safety_gate,
             ["--client", "antigravity"],
             {
-                "cwd": str(REPO_ROOT),
+                "cwd": str(self.repo),
                 "toolCall": {
                     "name": "write_file",
-                    "args": {"Path": str(REPO_ROOT / ".env"), "Content": "FOO=bar"},
+                    "args": {"Path": str(self.repo / ".env"), "Content": "FOO=bar"},
                 },
             },
         )
@@ -173,10 +182,10 @@ class SafetyGateHookTests(unittest.TestCase):
             safety_gate,
             ["--client", "claude"],
             {
-                "cwd": str(REPO_ROOT),
+                "cwd": str(self.repo),
                 "tool_name": "Write",
                 "tool_input": {
-                    "file_path": str(REPO_ROOT / ".claude/tasks.md"),
+                    "file_path": str(self.repo / ".claude/tasks.md"),
                     "content": f"api_key = '{secret_val}'",
                 },
             },
