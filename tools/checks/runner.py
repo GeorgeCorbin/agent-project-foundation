@@ -251,13 +251,14 @@ def _run_stack_linters_captured(
         py_rel = [p.relative_to(repo_root).as_posix() for p in py_files]
         if not changed_only or py_rel:
             outcomes.append(check_python_syntax(repo_root, rel_paths))
-            if shutil.which("ruff"):
-                ruff_cmd = (
-                    ["ruff", "check", "--", *py_rel]
-                    if changed_only
-                    else ["ruff", "check", "."]
+            if not py_rel:
+                outcomes.append(
+                    StepOutcome("python:ruff", "SKIP", "no target Python files")
                 )
-                ok, out = run_cmd(ruff_cmd, repo_root, print_on_fail=False)
+            elif shutil.which("ruff"):
+                ok, out = run_cmd(
+                    ["ruff", "check", "--", *py_rel], repo_root, print_on_fail=False
+                )
                 if not ok and out:
                     logs.append(out)
                 outcomes.append(
