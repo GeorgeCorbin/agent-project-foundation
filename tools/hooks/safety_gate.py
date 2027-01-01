@@ -12,11 +12,11 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from tools.checks.config import find_repo_root, load_config
-from tools.checks.secrets import scan_text
 from tools.hooks.adapter import (
     SHELL_TOOLS,
     SUPPORTED_CLIENTS,
     WRITE_TOOLS,
+    NormalizedEvent,
     format_pre_tool_response,
     normalize_payload,
     read_stdin_payload,
@@ -141,6 +141,8 @@ def evaluate_file_write(
         norm.endswith(entry.rstrip("/")) or f"/{entry}" in f"/{norm}" for entry in allowlist
     )
     if content and not is_allowlisted:
+        from tools.checks.secrets import scan_text
+
         findings = scan_text(content, norm)
         if findings:
             kinds = ", ".join(sorted({f.kind for f in findings}))
@@ -152,20 +154,27 @@ def evaluate_file_write(
     return ("allow", "")
 
 
-def evaluate_payload(payload: dict[str, Any], requested_client: str, repo_root: Path) -> tuple[str, str, str]:
+def evaluate_payload(
+    payload: dict[str, Any],
+    requested_client: str,
+    repo_root: Path,
+    event: NormalizedEvent | None = None,
+) -> tuple[str, str, str]:
     config = load_config(repo_root)
-    event = normalize_payload(payload, requested_client)
-    lowered = event.tool_name.lower()
+    resolved_event = event if event is not None else normalize_payload(payload, requested_client)
+    lowered = resolved_event.tool_name.lower()
 
-    if lowered in SHELL_TOOLS or (not lowered and event.command):
-        decision, reason = evaluate_command(event.command, config)
-        return decision, reason, event.client
+    if lowered in SHELL_TOOLS or (not lowered and resolved_event.command):
+        decision, reason = evaluate_command(resolved_event.command, config)
+        return decision, reason, resolved_event.client
 
-    if lowered in WRITE_TOOLS or (not lowered and event.file_path):
-        decision, reason = evaluate_file_write(event.file_path, event.content, config)
-        return decision, reason, event.client
+    if lowered in WRITE_TOOLS or (not lowered and resolved_event.file_path):
+        decision, reason = evaluate_file_write(
+            resolved_event.file_path, resolved_event.content, config
+        )
+        return decision, reason, resolved_event.client
 
-    return "allow", "", event.client
+    return "allow", "", resolved_event.client
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -176,7 +185,9 @@ def main(argv: list[str] | None = None) -> int:
     payload = read_stdin_payload()
     event = normalize_payload(payload, args.client)
     repo_root = find_repo_root(resolve_repo_hint(event.cwd))
-    decision, reason, resolved_client = evaluate_payload(payload, args.client, repo_root)
+    decision, reason, resolved_client = evaluate_payload(
+        payload, args.client, repo_root, event=event
+    )
     output, code, err_msg = format_pre_tool_response(decision, reason, resolved_client)
     print(json.dumps(output))
     if err_msg:
