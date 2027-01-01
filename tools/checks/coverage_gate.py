@@ -266,7 +266,6 @@ def run_with_coverage_py(
     for d in sorted(ignored_dirs):
         omit.append(os.path.join(repo_real, d, "*"))
     cov: Any = None
-    started = False
     try:
         import coverage
 
@@ -277,10 +276,7 @@ def run_with_coverage_py(
             omit=omit,
         )
         cov.start()
-        started = True
     except Exception:
-        if started and cov is not None:
-            cov.stop()
         return None
     try:
         result = fn()
@@ -304,7 +300,7 @@ def run_with_repo_tracer(
     ignored_dirs: frozenset[str] = IGNORED_DIRS,
 ) -> tuple[_T, dict[Path, set[int]]]:
     """Run fn with sys.monitoring (3.12+), coverage.py CTracer (<3.12), or settrace."""
-    if hasattr(sys, "monitoring"):
+    if sys.version_info >= (3, 12) and hasattr(sys, "monitoring"):
         return run_with_monitoring(repo_root, fn, ignored_dirs)
     if sys.version_info < (3, 12):
         cov_result = run_with_coverage_py(repo_root, fn, ignored_dirs)

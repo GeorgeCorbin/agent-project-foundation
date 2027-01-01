@@ -418,8 +418,10 @@ class RepoTracerTests(unittest.TestCase):
         ):
             self.assertIsNone(coverage_gate.run_with_coverage_py(nested_repo, lambda: 1))
 
-        # run_with_repo_tracer dispatches to coverage.py on Python < 3.12 when monitoring absent
-        with patch.object(sys, "version_info", (3, 11, 0)), patch(
+        # run_with_repo_tracer dispatches to coverage.py on Python < 3.12
+        with patch.object(sys, "version_info", (3, 11, 0)), patch.object(
+            sys, "monitoring", None, create=True
+        ), patch(
             "tools.checks.coverage_gate.run_with_coverage_py",
             return_value=("cov", {self.src_file.resolve(): {1}}),
         ) as mock_cov, patch("tools.checks.coverage_gate.run_with_settrace") as mock_st:
@@ -429,7 +431,9 @@ class RepoTracerTests(unittest.TestCase):
         mock_st.assert_not_called()
 
         # Falls back to settrace when run_with_coverage_py returns None
-        with patch.object(sys, "version_info", (3, 11, 0)), patch(
+        with patch.object(sys, "version_info", (3, 11, 0)), patch.object(
+            sys, "monitoring", None, create=True
+        ), patch(
             "tools.checks.coverage_gate.run_with_coverage_py",
             return_value=None,
         ), patch(

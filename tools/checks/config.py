@@ -135,7 +135,7 @@ def iter_repo_files(
     start = base if base is not None else repo_root
     if not start.is_dir():
         return []
-    if base is not None and is_ignored_path(repo_root, start):
+    if base is not None and is_ignored_path(repo_root.resolve(), start.resolve()):
         return []
     files: list[Path] = []
     for dirpath, dirnames, filenames in os.walk(start):
@@ -150,8 +150,13 @@ def iter_repo_files(
 
 def git_changed_files(repo_root: Path) -> list[str]:
     """Return existing modified, added, renamed, copied, or untracked paths since HEAD."""
+    repo_resolved = repo_root.resolve()
+    git_root = next(
+        (c for c in (repo_resolved, *repo_resolved.parents) if (c / ".git").exists()),
+        repo_resolved,
+    )
     result = subprocess.run(
-        ["git", "status", "--porcelain=v1", "-z", "-uall"],
+        ["git", "status", "--porcelain=v1", "-z", "-uall", "--", "."],
         cwd=repo_root,
         capture_output=True,
         text=True,
@@ -169,11 +174,18 @@ def git_changed_files(repo_root: Path) -> list[str]:
         if len(entry) < 4:
             continue
         status = entry[:2]
-        rel_path = entry[3:]
+        git_rel = entry[3:]
         if "R" in status or "C" in status:
             idx += 1
-        if rel_path and (repo_root / rel_path).is_file():
-            changed.add(rel_path)
+        if not git_rel:
+            continue
+        full = (git_root / git_rel).resolve()
+        try:
+            rel_to_repo = full.relative_to(repo_resolved).as_posix()
+        except ValueError:
+            continue
+        if full.is_file():
+            changed.add(rel_to_repo)
     return sorted(changed)
 
 
