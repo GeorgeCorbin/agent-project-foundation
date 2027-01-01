@@ -1,11 +1,10 @@
-#!/usr/bin/env python3
 """Universal CLI entry point for any agent (Devin, OpenCode, Cline, future tools) to run hook gates."""
 from __future__ import annotations
 
 import argparse
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))

@@ -1,14 +1,13 @@
-#!/usr/bin/env python3
 """File-size ratchet: keep source files under a token budget for single-pass reading."""
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
-from fnmatch import fnmatch
 import math
-from pathlib import Path
 import subprocess
 import sys
+from dataclasses import dataclass
+from fnmatch import fnmatch
+from pathlib import Path
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))

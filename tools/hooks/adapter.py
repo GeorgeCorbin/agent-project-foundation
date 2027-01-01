@@ -1,11 +1,11 @@
 """Universal hook I/O adapter for Antigravity, Claude Code, Codex, Gemini CLI, Cursor, and generic clients."""
 from __future__ import annotations
 
-from dataclasses import dataclass
 import json
 import os
-from pathlib import Path
 import sys
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 SUPPORTED_CLIENTS = ("auto", "antigravity", "claude", "codex", "gemini", "cursor", "generic")

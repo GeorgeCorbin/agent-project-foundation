@@ -1,17 +1,16 @@
-#!/usr/bin/env python3
 """Stack-aware test and line-coverage threshold gate (zero external dependencies)."""
 from __future__ import annotations
 
 import argparse
 import ast
-from dataclasses import dataclass
 import json
-from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+from dataclasses import dataclass
+from pathlib import Path
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))

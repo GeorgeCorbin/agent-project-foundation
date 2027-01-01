@@ -1,10 +1,10 @@
 """Isolated tests for optional domain packs (holds even after packs/ is pruned at init)."""
 from __future__ import annotations
 
-from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from pathlib import Path
 
 from tools import packs, workflow
 

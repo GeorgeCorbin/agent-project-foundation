@@ -1,13 +1,12 @@
-#!/usr/bin/env python3
 """High-signal secret scanner for staged diffs, files, or raw text."""
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
-from pathlib import Path
 import re
 import subprocess
 import sys
+from dataclasses import dataclass
+from pathlib import Path
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))

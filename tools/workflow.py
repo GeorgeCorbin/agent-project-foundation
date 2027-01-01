@@ -1,13 +1,12 @@
-#!/usr/bin/env python3
 """Sync, check, preview, install, and initialize the multi-client agent workflow."""
 from __future__ import annotations
 
 import argparse
 import json
-from pathlib import Path
 import re
 import shutil
 import sys
+from pathlib import Path
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))

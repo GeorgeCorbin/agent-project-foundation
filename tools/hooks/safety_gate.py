@@ -1,12 +1,11 @@
-#!/usr/bin/env python3
 """Universal PreToolUse safety gate across Antigravity, Claude, Codex, Gemini CLI, Cursor, and generic clients."""
 from __future__ import annotations
 
 import argparse
 import json
-from pathlib import Path
 import re
 import sys
+from pathlib import Path
 from typing import Any
 
 if __package__ in (None, ""):

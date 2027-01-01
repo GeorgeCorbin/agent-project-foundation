@@ -1,15 +1,14 @@
-#!/usr/bin/env python3
 """Unified, stack-aware quality, security, file-size, and coverage runner."""
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
 import json
-from pathlib import Path
 import py_compile
 import shutil
 import subprocess
 import sys
+from dataclasses import dataclass
+from pathlib import Path
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))

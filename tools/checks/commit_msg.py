@@ -1,11 +1,10 @@
-#!/usr/bin/env python3
 """Validate commit messages against Conventional Commits rules in checks.json."""
 from __future__ import annotations
 
 import argparse
-from pathlib import Path
 import re
 import sys
+from pathlib import Path
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))

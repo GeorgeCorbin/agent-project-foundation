@@ -1,11 +1,13 @@
 """Behavioral tests for checks: config, secrets, file-size ratchet, commit-msg, runner, coverage."""
 from __future__ import annotations
 
+import ast
 import json
-from pathlib import Path
+import os
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from tools.checks import commit_msg, config, coverage_gate, file_size, runner, secrets
@@ -283,9 +285,7 @@ class RunnerAndCoverageTests(unittest.TestCase):
             subprocess.run(["git", "add", "café notes.py"], cwd=root, check=True)
             self.assertEqual(secrets.main(["--staged", "--repo", str(root)]), 1)
 
-    def test_foundation_python_files_comply_with_ruff_e401_e402_import_rules(self) -> None:
-        import ast
-
+    def test_foundation_python_files_comply_with_ruff_import_and_shebang_rules(self) -> None:
         repo = Path(__file__).resolve().parents[1]
         for folder in ("tools", "tests"):
             base = repo / folder
@@ -296,8 +296,13 @@ class RunnerAndCoverageTests(unittest.TestCase):
                     continue
                 src = py.read_text(encoding="utf-8")
                 lines = src.splitlines()
+                if lines and lines[0].startswith("#!") and not os.access(py, os.X_OK):
+                    self.fail(f"EXE001 shebang in non-executable file: {py}")
                 tree = ast.parse(src, filename=str(py))
                 seen_non_import = False
+                stdlib_imports: list[str] = []
+                stdlib_froms: list[str] = []
+                seen_stdlib_from = False
                 for stmt in tree.body:
                     if (
                         isinstance(stmt, ast.Expr)
@@ -310,8 +315,21 @@ class RunnerAndCoverageTests(unittest.TestCase):
                             self.fail(f"E401 multiple imports on one line: {py}:{stmt.lineno}")
                         if seen_non_import and "noqa: E402" not in lines[stmt.lineno - 1]:
                             self.fail(f"E402 unannotated late import: {py}:{stmt.lineno}")
+                        if not seen_non_import:
+                            if isinstance(stmt, ast.Import):
+                                mod = stmt.names[0].name
+                                if seen_stdlib_from and not mod.startswith(("tools", "tests")):
+                                    self.fail(f"I001 'import {mod}' after 'from ... import': {py}:{stmt.lineno}")
+                                stdlib_imports.append(mod)
+                            elif stmt.module != "__future__" and not (stmt.module or "").startswith(
+                                ("tools", "tests")
+                            ):
+                                seen_stdlib_from = True
+                                stdlib_froms.append(stmt.module or "")
                     else:
                         seen_non_import = True
+                self.assertEqual(stdlib_imports, sorted(stdlib_imports), f"I001 unsorted imports in {py}")
+                self.assertEqual(stdlib_froms, sorted(stdlib_froms), f"I001 unsorted from-imports in {py}")
 
 
 if __name__ == "__main__":

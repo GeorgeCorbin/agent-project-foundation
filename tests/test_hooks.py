@@ -3,9 +3,9 @@ from __future__ import annotations
 
 import io
 import json
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from tools.hooks import cli, post_edit_check, safety_gate, session_context, stop_gate

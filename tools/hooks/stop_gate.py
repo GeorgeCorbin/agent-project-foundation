@@ -1,11 +1,10 @@
-#!/usr/bin/env python3
 """Universal Stop hook: guard against stopping with unreviewed or in-progress tasks."""
 from __future__ import annotations
 
 import argparse
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 from typing import Any
 
 if __package__ in (None, ""):

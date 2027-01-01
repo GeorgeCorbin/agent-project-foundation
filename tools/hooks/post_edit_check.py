@@ -1,12 +1,11 @@
-#!/usr/bin/env python3
 """Universal PostToolUse fast syntax and file-size budget check across all clients."""
 from __future__ import annotations
 
 import argparse
 import ast
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
