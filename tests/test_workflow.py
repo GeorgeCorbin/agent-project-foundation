@@ -16,11 +16,25 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 class WorkflowTests(unittest.TestCase):
+    _template_tmp: tempfile.TemporaryDirectory[str]
+    _template_source: Path
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._template_tmp = tempfile.TemporaryDirectory()
+        cls._template_source = build_synthetic_foundation(
+            Path(cls._template_tmp.name) / "foundation-src"
+        )
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._template_tmp.cleanup()
+
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp_root = Path(tmp.name)
-        self.source = build_synthetic_foundation(self.tmp_root / "foundation-src")
+        self.source = self._template_source
 
     def test_current_repository_passes_workflow_check(self) -> None:
         self.assertEqual(workflow.main(["check", str(REPO_ROOT)]), 0)
@@ -195,8 +209,6 @@ class WorkflowTests(unittest.TestCase):
         spaced_repo = self.tmp_root / "CSS LLC" / "My Project"
         spaced_repo.mkdir(parents=True)
         subprocess.run(["git", "init", "-q", "-b", "main"], cwd=spaced_repo, check=True)
-        subprocess.run(["git", "config", "user.name", "Test"], cwd=spaced_repo, check=True)
-        subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=spaced_repo, check=True)
 
         self.assertEqual(
             workflow.main(["install", str(spaced_repo), "--source", str(REPO_ROOT)]), 0
@@ -222,7 +234,16 @@ class WorkflowTests(unittest.TestCase):
         # Real git commit inside spaced path runs pre-commit + commit-msg hooks cleanly
         subprocess.run(["git", "add", "-A"], cwd=spaced_repo, check=True)
         commit_proc = subprocess.run(
-            ["git", "commit", "-m", "feat: initialize spaced path project"],
+            [
+                "git",
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=t@example.com",
+                "commit",
+                "-m",
+                "feat: initialize spaced path project",
+            ],
             cwd=spaced_repo,
             capture_output=True,
             text=True,
@@ -280,20 +301,36 @@ class WorkflowTests(unittest.TestCase):
             encoding="utf-8",
         )
 
-        # Exclude this outer meta-test inside the subprocess to prevent infinite recursion
+        # Verify installing from the pruned-packs downstream repo still succeeds
+        downstream_target = self.tmp_root / "downstream-install-target"
+        downstream_target.mkdir()
+        self.assertEqual(
+            workflow.main(["install", str(downstream_target), "--source", str(downstream)]),
+            0,
+        )
+
+        # Exclude this outer meta-test and redundant heavy subprocess-only tests already run above
         proc = subprocess.run(
             [
                 sys.executable,
                 "-c",
                 (
                     "import sys, unittest\n"
+                    "SKIP_IDS = (\n"
+                    "    'downstream_project_with_pruned_packs',\n"
+                    "    'test_hooks_and_git_commit_work_in_paths_with_spaces_and_subdirectories',\n"
+                    "    'test_ratchet_blocks_new_oversized_and_growth_but_allows_shrink_and_optout',\n"
+                    "    'test_python_coverage_gate_passes_and_fails_by_threshold',\n"
+                    "    'test_git_z_scans_non_ascii_and_spaced_filenames',\n"
+                    "    'test_coverage_perf',\n"
+                    ")\n"
                     "suite = unittest.defaultTestLoader.discover('tests', top_level_dir='.')\n"
                     "def _filter(s):\n"
                     "    out = unittest.TestSuite()\n"
                     "    for t in s:\n"
                     "        if isinstance(t, unittest.TestSuite):\n"
                     "            out.addTest(_filter(t))\n"
-                    "        elif 'downstream_project_with_pruned_packs' not in t.id():\n"
+                    "        elif not any(tok in t.id() for tok in SKIP_IDS):\n"
                     "            out.addTest(t)\n"
                     "    return out\n"
                     "res = unittest.TextTestRunner(verbosity=0).run(_filter(suite))\n"

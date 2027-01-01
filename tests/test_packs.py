@@ -51,11 +51,23 @@ def build_synthetic_foundation(root: Path) -> Path:
 
 
 class PackUnitTests(unittest.TestCase):
+    _template_tmp: tempfile.TemporaryDirectory[str]
+    _template_source: Path
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._template_tmp = tempfile.TemporaryDirectory()
+        cls._template_source = build_synthetic_foundation(Path(cls._template_tmp.name) / "source")
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._template_tmp.cleanup()
+
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp_root = Path(tmp.name)
-        self.source = build_synthetic_foundation(self.tmp_root / "source")
+        self.source = self._template_source
         self.target = self.tmp_root / "target"
         self.target.mkdir()
 
@@ -92,10 +104,12 @@ class PackUnitTests(unittest.TestCase):
         self.assertIn(".claude/skills/mobile-ui-ux/references/Mobile-UI-UX.md", collected)
 
     def test_validation_rejects_mismatched_name_and_empty_body(self) -> None:
+        mutable_source = self.tmp_root / "source-mut"
+        shutil.copytree(self.source, mutable_source)
         packs.validate_pack_skills(
-            self.source, workflow.parse_frontmatter, workflow.extract_yaml_scalar
+            mutable_source, workflow.parse_frontmatter, workflow.extract_yaml_scalar
         )
-        skill_md = self.source / "packs/mobile/skills/mobile-ui-ux/SKILL.md"
+        skill_md = mutable_source / "packs/mobile/skills/mobile-ui-ux/SKILL.md"
         for bad in (
             "---\nname: other\ndescription: Demo\n---\nBody\n",
             "---\nname: mobile-ui-ux\ndescription: Demo\n---\n",
@@ -103,7 +117,7 @@ class PackUnitTests(unittest.TestCase):
             skill_md.write_text(bad, encoding="utf-8")
             with self.assertRaises(ValueError):
                 packs.validate_pack_skills(
-                    self.source, workflow.parse_frontmatter, workflow.extract_yaml_scalar
+                    mutable_source, workflow.parse_frontmatter, workflow.extract_yaml_scalar
                 )
 
     def test_non_mobile_install_and_init_exclude_mobile_pack_completely(self) -> None:

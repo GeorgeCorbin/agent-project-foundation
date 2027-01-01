@@ -3,24 +3,34 @@ from __future__ import annotations
 
 import argparse
 import ast
+import inspect
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from types import FrameType
+from typing import Any, TypeVar
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from tools.checks.config import (
+    IGNORED_DIRS,
     detect_node_pm,
     find_repo_root,
     is_ignored_path,
     load_config,
 )
+
+_MISSING = object()
+_T = TypeVar("_T")
+_WORKER_CODE_CACHE: str | None = None
 
 
 @dataclass(frozen=True)
@@ -124,12 +134,165 @@ def has_python_tests(tests_dir: Path) -> bool:
     )
 
 
-def run_traced_unittest_worker(repo_root: Path, tests_dir: Path) -> tuple[bool, str, dict[Path, set[int]]]:
-    """Run pytest (if installed) or unittest in a fresh process with stdlib trace enabled."""
-    with tempfile.NamedTemporaryFile(suffix=".json", delete=False) as tmp:
-        report_path = Path(tmp.name)
-    worker_code = (
-        "import importlib.util, json, pathlib, sys, trace, unittest\n"
+def _resolve_repo_source(
+    filename: str, repo_prefix: str, ignored_dirs: frozenset[str]
+) -> str | None:
+    if not filename or filename.startswith("<"):
+        return None
+    resolved = os.path.realpath(filename)
+    if not resolved.startswith(repo_prefix):
+        return None
+    rel_parts = resolved[len(repo_prefix) :].split(os.sep)
+    if not rel_parts or rel_parts[0] == "tests" or any(part in ignored_dirs for part in rel_parts):
+        return None
+    return resolved
+
+
+def _make_line_tracer(target: set[int]) -> Callable[[FrameType, str, Any], Any]:
+    def _line_trace(frame: FrameType, event: str, _arg: Any) -> Any:
+        if event == "line":
+            target.add(frame.f_lineno)
+        return _line_trace
+
+    return _line_trace
+
+
+def run_with_settrace(
+    repo_root: Path,
+    fn: Callable[[], _T],
+    ignored_dirs: frozenset[str] = IGNORED_DIRS,
+) -> tuple[_T, dict[Path, set[int]]]:
+    """Run fn under a filename-cached sys.settrace scoped to repo source files."""
+    repo_real = os.path.realpath(str(repo_root))
+    repo_prefix = repo_real if repo_real.endswith(os.sep) else repo_real + os.sep
+    hits: dict[Path, set[int]] = {}
+    tracer_cache: dict[str, Callable[[FrameType, str, Any], Any] | None] = {}
+
+    def _trace_call(frame: FrameType, event: str, _arg: Any) -> Any:
+        if event != "call":
+            return None
+        fname = frame.f_code.co_filename
+        line_tracer = tracer_cache.get(fname, _MISSING)
+        if line_tracer is _MISSING:
+            resolved = _resolve_repo_source(fname, repo_prefix, ignored_dirs)
+            if resolved is None:
+                line_tracer = None
+            else:
+                target = hits.setdefault(Path(resolved), set())
+                line_tracer = _make_line_tracer(target)
+            tracer_cache[fname] = line_tracer
+        return line_tracer
+
+    prev_trace = sys.gettrace()
+    sys.settrace(_trace_call)
+    try:
+        result = fn()
+    finally:
+        sys.settrace(prev_trace)
+    return result, hits
+
+
+def run_with_monitoring(
+    repo_root: Path,
+    fn: Callable[[], _T],
+    ignored_dirs: frozenset[str] = IGNORED_DIRS,
+) -> tuple[_T, dict[Path, set[int]]]:
+    """Run fn under PEP 669 sys.monitoring scoped to repo source files."""
+    mon = sys.monitoring
+    tool_id: int | None = None
+    for candidate in (mon.COVERAGE_ID, 2, 3, 4):
+        try:
+            mon.use_tool_id(candidate, "coverage_gate")
+        except ValueError:
+            continue
+        tool_id = candidate
+        break
+    if tool_id is None:
+        return run_with_settrace(repo_root, fn, ignored_dirs)
+
+    repo_real = os.path.realpath(str(repo_root))
+    repo_prefix = repo_real if repo_real.endswith(os.sep) else repo_real + os.sep
+    hits: dict[Path, set[int]] = {}
+    file_cache: dict[str, set[int] | None] = {}
+    instrumented_codes: set[Any] = set()
+
+    def _on_py_start(code: Any, _offset: int) -> Any:
+        fname = code.co_filename
+        target = file_cache.get(fname, _MISSING)
+        if target is _MISSING:
+            resolved = _resolve_repo_source(fname, repo_prefix, ignored_dirs)
+            target = None if resolved is None else hits.setdefault(Path(resolved), set())
+            file_cache[fname] = target
+        if target is None:
+            return mon.DISABLE
+        if code not in instrumented_codes:
+            instrumented_codes.add(code)
+            mon.set_local_events(tool_id, code, mon.events.LINE)
+        return None
+
+    def _on_line(code: Any, line_number: int) -> Any:
+        target = file_cache.get(code.co_filename)
+        if target is None:
+            return mon.DISABLE
+        target.add(line_number)
+        return None
+
+    try:
+        mon.register_callback(tool_id, mon.events.PY_START, _on_py_start)
+        mon.register_callback(tool_id, mon.events.LINE, _on_line)
+        mon.set_events(tool_id, mon.events.PY_START)
+        result = fn()
+    finally:
+        mon.set_events(tool_id, 0)
+        for code in instrumented_codes:
+            mon.set_local_events(tool_id, code, 0)
+        mon.register_callback(tool_id, mon.events.PY_START, None)
+        mon.register_callback(tool_id, mon.events.LINE, None)
+        mon.free_tool_id(tool_id)
+    return result, hits
+
+
+def run_with_repo_tracer(
+    repo_root: Path,
+    fn: Callable[[], _T],
+    ignored_dirs: frozenset[str] = IGNORED_DIRS,
+) -> tuple[_T, dict[Path, set[int]]]:
+    """Run fn using sys.monitoring on Python 3.12+ or cached sys.settrace on 3.9-3.11."""
+    if hasattr(sys, "monitoring"):
+        return run_with_monitoring(repo_root, fn, ignored_dirs)
+    return run_with_settrace(repo_root, fn, ignored_dirs)
+
+
+def _build_worker_code() -> str:
+    global _WORKER_CODE_CACHE
+    if _WORKER_CODE_CACHE is not None:
+        return _WORKER_CODE_CACHE
+    # Inline tracer source so the worker does not pre-import coverage_gate before tracing starts.
+    tracer_src = "\n\n".join(
+        inspect.getsource(fn)
+        for fn in (
+            _resolve_repo_source,
+            _make_line_tracer,
+            run_with_settrace,
+            run_with_monitoring,
+            run_with_repo_tracer,
+        )
+    )
+    _WORKER_CODE_CACHE = (
+        "from __future__ import annotations\n"
+        "import importlib.util\n"
+        "import json\n"
+        "import os\n"
+        "import sys\n"
+        "import unittest\n"
+        "from collections.abc import Callable\n"
+        "from pathlib import Path\n"
+        "from types import FrameType\n"
+        "from typing import Any, TypeVar\n"
+        f"IGNORED_DIRS = frozenset({sorted(IGNORED_DIRS)!r})\n"
+        "_MISSING = object()\n"
+        "_T = TypeVar('_T')\n"
+        f"{tracer_src}\n"
         "repo, tests_dir, out_file = sys.argv[1], sys.argv[2], sys.argv[3]\n"
         "sys.path.insert(0, repo)\n"
         "has_pytest = importlib.util.find_spec('pytest') is not None\n"
@@ -138,20 +301,22 @@ def run_traced_unittest_worker(repo_root: Path, tests_dir: Path) -> tuple[bool, 
         "        import pytest\n"
         "        rc = int(pytest.main(['-q', tests_dir]))\n"
         "        return {'ok': rc == 0, 'failures': 0 if rc == 0 else 1, 'errors': 0}\n"
-        "    top = repo if (pathlib.Path(tests_dir) / '__init__.py').is_file() else tests_dir\n"
+        "    top = repo if (Path(tests_dir) / '__init__.py').is_file() else tests_dir\n"
         "    suite = unittest.TestLoader().discover(tests_dir, top_level_dir=top)\n"
         "    res = unittest.TextTestRunner(verbosity=1).run(suite)\n"
         "    return {'ok': res.wasSuccessful(), 'failures': len(res.failures), 'errors': len(res.errors)}\n"
-        "tracer = trace.Trace(count=True, trace=False)\n"
-        "outcome = tracer.runfunc(_run)\n"
-        "hits = {}\n"
-        "for (fname, lineno), count in tracer.results().counts.items():\n"
-        "    if count > 0:\n"
-        "        resolved = str(pathlib.Path(fname).resolve())\n"
-        "        hits.setdefault(resolved, []).append(lineno)\n"
-        "outcome['hits'] = hits\n"
-        "pathlib.Path(out_file).write_text(json.dumps(outcome), encoding='utf-8')\n"
+        "outcome, raw_hits = run_with_repo_tracer(Path(repo), _run, IGNORED_DIRS)\n"
+        "outcome['hits'] = {str(k): sorted(v) for k, v in raw_hits.items() if v}\n"
+        "Path(out_file).write_text(json.dumps(outcome), encoding='utf-8')\n"
     )
+    return _WORKER_CODE_CACHE
+
+
+def run_traced_unittest_worker(repo_root: Path, tests_dir: Path) -> tuple[bool, str, dict[Path, set[int]]]:
+    """Run pytest (if installed) or unittest in a fresh process with repo-scoped tracing."""
+    with tempfile.NamedTemporaryFile(suffix=".json", delete=False) as tmp:
+        report_path = Path(tmp.name)
+    worker_code = _build_worker_code()
     try:
         proc = subprocess.run(
             [sys.executable, "-c", worker_code, str(repo_root), str(tests_dir), str(report_path)],
