@@ -10,15 +10,15 @@ from typing import Any
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from tools.checks.config import find_repo_root  # noqa: E402
-from tools.hooks.adapter import (  # noqa: E402
+from tools.checks.config import find_repo_root
+from tools.hooks.adapter import (
     SUPPORTED_CLIENTS,
     format_stop_response,
     normalize_payload,
     read_stdin_payload,
     resolve_repo_hint,
 )
-from tools.hooks.session_context import summarize_tasks  # noqa: E402
+from tools.hooks.session_context import summarize_tasks
 
 
 def evaluate_stop(payload: dict[str, Any], requested_client: str, repo_root: Path) -> tuple[bool, str, str]:

@@ -11,13 +11,13 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from tools.hook_configs import (  # noqa: E402
+from tools.hook_configs import (
     SHARED_SETTINGS_FILES,
     derive_hook_configs,
     merge_shared_setting,
     shared_setting_satisfied,
 )
-from tools.packs import (  # noqa: E402
+from tools.packs import (
     KNOWN_PACK_SKILLS,
     collect_pack_files,
     detect_mobile_signals,

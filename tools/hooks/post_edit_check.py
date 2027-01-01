@@ -10,9 +10,9 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from tools.checks.config import find_repo_root  # noqa: E402
-from tools.checks.file_size import check_file  # noqa: E402
-from tools.hooks.adapter import (  # noqa: E402
+from tools.checks.config import find_repo_root
+from tools.checks.file_size import check_file
+from tools.hooks.adapter import (
     SUPPORTED_CLIENTS,
     format_post_edit_response,
     normalize_payload,
