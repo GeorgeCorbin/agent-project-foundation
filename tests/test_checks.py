@@ -10,7 +10,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from tools import workflow
 from tools.checks import commit_msg, config, coverage_gate, file_size, runner, secrets
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def init_git_repo(path: Path) -> None:
@@ -65,6 +68,59 @@ class SecretScanTests(unittest.TestCase):
             self.assertEqual(secrets.main(["--repo", str(root), "src.py"]), 1)
             self.assertEqual(secrets.main(["--repo", str(root), "fixtures/sample.py"]), 0)
 
+    def test_master_secret_regex_and_trigger_cover_all_pattern_families(self) -> None:
+        samples = [
+            ("Private Key", "-----BEGIN RSA PRIVATE KEY-----"),
+            ("AWS Access Key", "AKIA" + "Z7Q9M2L4X8R5K3N2"),
+            ("GitHub Token", "ghp_" + "aBcDeFgHiJkLmNoPqRsTuVwXyZ9847261950"),
+            ("GitHub Fine-Grained PAT", "github_pat_" + ("A1b2_" * 10)),
+            ("OpenAI / Anthropic Key", "sk-proj-" + ("Ab12Cd34" * 4)),
+            ("Stripe Live Key", "rk_live_" + ("9z8Y7x6W" * 4)),
+            ("Slack Token", "xoxb-" + "948271635490" + "-" + "AbCdEfGhIjKl"),
+            ("Google API Key", "AIza" + "9a8b7c6d5e4f3g2h1i0jK9L8M7N6P5Q4R2S"),
+            (
+                "Database URL With Credentials",
+                "postgresql://svc:S3cr3tPass!@db.internal:5432/prod",
+            ),
+            (
+                "Hardcoded Secret Assignment",
+                "API_KEY = '" + ("XyZ9876543210abcdefG" * 2) + "'",
+            ),
+        ]
+        self.assertEqual(len(samples), len(secrets.SECRET_PATTERNS))
+        self.assertEqual([kind for kind, _ in samples], [k for k, _ in secrets.SECRET_PATTERNS])
+        for kind, sample in samples:
+            self.assertTrue(
+                secrets._has_trigger_token(sample),
+                f"_has_trigger_token missed {kind}",
+            )
+            self.assertIsNotNone(
+                secrets.MASTER_SECRET_RE.search(sample),
+                f"MASTER_SECRET_RE missed {kind}",
+            )
+            found = secrets.scan_text(sample, "sample.py")
+            self.assertEqual([f.kind for f in found], [kind], f"scan_text failed for {kind}")
+
+    def test_scan_text_skips_splitlines_on_clean_input_and_scan_paths_skips_binary(self) -> None:
+        class SpyStr(str):
+            def splitlines(self, keepends: bool = False) -> list[str]:  # type: ignore[override]
+                raise AssertionError("splitlines should not run when pre-filter misses")
+
+        self.assertEqual(secrets.scan_text(SpyStr("def clean(x): return x + 1\n"), "ok.py"), [])
+        token = "ghp_" + "aBcDeFgHiJkLmNoPqRsTuVwXyZ9847261950"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "checks.json").write_text("{}", encoding="utf-8")
+            (root / "blob.dat").write_bytes(b"\x00" * 16 + b"a" * 9000 + token.encode("utf-8"))
+            (root / "bad_utf8.txt").write_bytes(b"\xff\xfe\xfd")
+            (root / "subdir").mkdir()
+            (root / "late_tok.txt").write_text(("a" * 100) + f"\nT = '{token}'\n", encoding="utf-8")
+            self.assertEqual(
+                secrets.scan_paths(root, ["blob.dat", "bad_utf8.txt", "missing.txt", "subdir"]), []
+            )
+            found = secrets.scan_paths(root, ["late_tok.txt"])
+            self.assertEqual([(f.line, f.kind) for f in found], [(2, "GitHub Token")])
+
 
 class FileSizeRatchetTests(unittest.TestCase):
     def test_ratchet_blocks_new_oversized_and_growth_but_allows_shrink_and_optout(self) -> None:
@@ -114,6 +170,81 @@ class FileSizeRatchetTests(unittest.TestCase):
             (root / ".gitattributes").write_text("generated.py linguist-generated\n", encoding="utf-8")
             (root / "generated.py").write_text("z = '" + ("c" * 200) + "'\n", encoding="utf-8")
             self.assertIsNone(file_size.check_file(root, "generated.py", ratchet_against_head=False))
+
+    def test_header_only_read_handles_multibyte_utf8_binary_and_preloaded_settings(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "checks.json").write_text(
+                json.dumps({"comment": "@ratchet-files-ignore", "fileSize": {"maxTokens": 2000, "bytesPerToken": 4}}),
+                encoding="utf-8",
+            )
+            straddle = ("a" * 4095) + "é" + ("b" * 1000)
+            (root / "utf8_boundary.py").write_text(straddle, encoding="utf-8")
+            (root / "nul_bin.py").write_bytes(b"# ok\n\x00binary")
+            (root / "trunc_utf8.py").write_bytes(b"abc\xc3")
+            (root / "opted.py").write_text("# @ratchet-files-ignore: table\nx = 1\n", encoding="utf-8")
+            cfg = file_size.load_file_size_settings(root)
+            res = file_size.check_file(root, "utf8_boundary.py", False, settings=cfg)
+            assert res is not None
+            self.assertEqual(res.status, "ok")
+            self.assertEqual(res.tokens, file_size.estimate_tokens(len(straddle.encode("utf-8")), 4))
+            self.assertIsNone(file_size.check_file(root, "nul_bin.py", False, settings=cfg))
+            self.assertIsNone(file_size.check_file(root, "trunc_utf8.py", False, settings=cfg))
+            opted = file_size.check_file(root, "opted.py", False, settings=cfg)
+            assert opted is not None
+            self.assertEqual(opted.status, "opted_out")
+            self.assertFalse(file_size.has_ignore_pragma("# @ratchet-files-ignore", "@ratchet-files-ignore", "checks.json"))
+            with patch.object(file_size, "git_head_bytes") as mock_head:
+                over = file_size.check_file(
+                    root, "utf8_boundary.py", True, 100,
+                    settings=cfg, head_bytes=len(straddle.encode("utf-8")), head_bytes_loaded=True,
+                )
+            mock_head.assert_not_called()
+            assert over is not None
+            self.assertEqual(over.status, "grandfathered")
+
+    def test_git_head_bytes_batch_handles_spaces_unicode_missing_and_unborn_head(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            init_git_repo(root)
+            (root / "checks.json").write_text(
+                json.dumps({"fileSize": {"maxTokens": 10, "bytesPerToken": 4}}),
+                encoding="utf-8",
+            )
+            self.assertEqual(file_size.git_head_bytes_batch(root, []), {})
+            # Unborn HEAD returns None for every entry without raising
+            (root / "a.py").write_text("x = '" + ("a" * 80) + "'\n", encoding="utf-8")
+            self.assertEqual(file_size.git_head_bytes_batch(root, ["a.py"]), {"a.py": None})
+
+            spaced = root / "café file.py"
+            spaced.write_text("y = '" + ("b" * 100) + "'\n", encoding="utf-8")
+            subprocess.run(["git", "add", "checks.json", "a.py", "café file.py"], cwd=root, check=True)
+            subprocess.run(["git", "commit", "-q", "-m", "chore: seed"], cwd=root, check=True)
+
+            sizes = file_size.git_head_bytes_batch(
+                root, ["a.py", "café file.py", "missing.py"]
+            )
+            self.assertEqual(sizes["a.py"], (root / "a.py").stat().st_size)
+            self.assertEqual(sizes["café file.py"], spaced.stat().st_size)
+            self.assertIsNone(sizes["missing.py"])
+
+            # Single batched call checks all oversized staged files; zero calls when under budget
+            with patch.object(
+                file_size, "git_head_bytes_batch", wraps=file_size.git_head_bytes_batch
+            ) as mock_batch:
+                rc_ok, _ = file_size.run_file_size_check(
+                    root, ["a.py", "café file.py"], ratchet_against_head=True
+                )
+            self.assertEqual(rc_ok, 0)
+            self.assertEqual(mock_batch.call_count, 1)
+
+            (root / "small.py").write_text("X = 1\n", encoding="utf-8")
+            with patch.object(file_size, "git_head_bytes_batch") as mock_skip:
+                rc_under, _ = file_size.run_file_size_check(
+                    root, ["small.py"], ratchet_against_head=True
+                )
+            self.assertEqual(rc_under, 0)
+            mock_skip.assert_not_called()
 
 
 class CommitMessageTests(unittest.TestCase):
@@ -178,11 +309,67 @@ class RunnerAndCoverageTests(unittest.TestCase):
     def test_runner_detect_and_precommit_modes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "tools").mkdir()
+            init_git_repo(root)
+            workflow.main(["install", str(root), "--source", str(REPO_ROOT)])
+            subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+            subprocess.run(["git", "commit", "--no-verify", "-q", "-m", "chore: seed"], cwd=root, check=True)
             (root / "tools/ok.py").write_text("X = 1\n", encoding="utf-8")
-            (root / "checks.json").write_text("{}", encoding="utf-8")
+            subprocess.run(["git", "add", "tools/ok.py"], cwd=root, check=True)
             self.assertEqual(runner.main(["--mode", "detect", "--repo", str(root)]), 0)
             self.assertEqual(runner.main(["--mode", "pre-commit", "--repo", str(root)]), 0)
+
+            # Unstaged broken .py must NOT fail pre-commit (only staged .py compiled)
+            (root / "tools/unstaged_bad.py").write_text("def broken(:\n", encoding="utf-8")
+            outcomes_ok = runner.run_suite(root, "pre-commit")
+            self.assertEqual(
+                [o.name for o in outcomes_ok[:4]],
+                ["workflow:check", "security:secrets", "hygiene:file-size", "python:syntax"],
+            )
+            self.assertTrue(all(o.status != "FAIL" for o in outcomes_ok))
+
+            # Staged broken .py DOES fail pre-commit
+            subprocess.run(["git", "add", "tools/unstaged_bad.py"], cwd=root, check=True)
+            self.assertEqual(runner.main(["--mode", "pre-commit", "--repo", str(root)]), 1)
+            subprocess.run(["git", "reset", "-q", "HEAD", "tools/unstaged_bad.py"], cwd=root, check=True)
+            (root / "tools/unstaged_bad.py").unlink()
+
+            # Staged secret fails unified pre-commit
+            token = "ghp_" + "aBcDeFgHiJkLmNoPqRsTuVwXyZ9847261950"
+            (root / "leak.py").write_text(f"T = '{token}'\n", encoding="utf-8")
+            subprocess.run(["git", "add", "leak.py"], cwd=root, check=True)
+            outcomes_sec = runner.run_suite(root, "pre-commit")
+            self.assertEqual(
+                next(o.status for o in outcomes_sec if o.name == "security:secrets"), "FAIL"
+            )
+            subprocess.run(["git", "reset", "-q", "HEAD", "leak.py"], cwd=root, check=True)
+            (root / "leak.py").unlink()
+
+            # Workflow drift fails unified pre-commit
+            (root / "GEMINI.md").write_text("drifted\n", encoding="utf-8")
+            outcomes_wf = runner.run_suite(root, "pre-commit")
+            self.assertEqual(
+                next(o.status for o in outcomes_wf if o.name == "workflow:check"), "FAIL"
+            )
+
+    def test_runner_full_mode_uses_git_ls_files_and_deterministic_order(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            init_git_repo(root)
+            workflow.main(["install", str(root), "--source", str(REPO_ROOT)])
+            subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+            subprocess.run(["git", "commit", "--no-verify", "-q", "-m", "chore: seed"], cwd=root, check=True)
+            # Untracked broken .py is skipped when git ls-files returns tracked .py files
+            (root / "scratch_bad.py").write_text("def broken(:\n", encoding="utf-8")
+            py_files = runner._list_python_files(root)
+            self.assertNotIn(root / "scratch_bad.py", py_files)
+            self.assertIn(root / "tools/workflow.py", py_files)
+
+            outcomes = runner.run_suite(root, "full")
+            self.assertEqual(
+                [o.name for o in outcomes[:4]],
+                ["workflow:check", "security:secrets", "hygiene:file-size", "python:syntax"],
+            )
+            self.assertTrue(all(o.status != "FAIL" for o in outcomes))
 
     def test_python_coverage_gate_passes_and_fails_by_threshold(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -328,6 +515,43 @@ class RunnerAndCoverageTests(unittest.TestCase):
                         seen_non_import = True
                 self.assertEqual(stdlib_imports, sorted(stdlib_imports), f"I001 unsorted imports in {py}")
                 self.assertEqual(stdlib_froms, sorted(stdlib_froms), f"I001 unsorted from-imports in {py}")
+                for node in ast.walk(tree):
+                    if isinstance(node, ast.ImportFrom) and node.module == "typing":
+                        bad_up = {a.name for a in node.names} & {
+                            "Callable", "Iterable", "Iterator", "Mapping",
+                            "MutableMapping", "MutableSequence", "Sequence", "Set",
+                        }
+                        if bad_up:
+                            self.fail(f"UP035 import {sorted(bad_up)} from collections.abc in {py}")
+                    if (
+                        isinstance(node, ast.If)
+                        and len(node.body) == 1
+                        and isinstance(node.body[0], ast.Raise)
+                        and isinstance(node.body[0].exc, ast.Call)
+                        and isinstance(node.body[0].exc.func, ast.Name)
+                        and node.body[0].exc.func.id == "ValueError"
+                        and any(
+                            isinstance(s, ast.Call) and isinstance(s.func, ast.Name) and s.func.id == "isinstance"
+                            for s in ast.walk(node.test)
+                        )
+                    ):
+                        self.fail(f"TRY004 raise TypeError for isinstance check in {py}:{node.lineno}")
+                    if isinstance(node, (ast.List, ast.Tuple)):
+                        for elt in node.elts:
+                            if (
+                                isinstance(elt, ast.Constant)
+                                and isinstance(elt.value, str)
+                                and elt.end_lineno is not None
+                                and elt.end_lineno > elt.lineno
+                            ):
+                                first = lines[elt.lineno - 1]
+                                prev = lines[elt.lineno - 2].rstrip() if elt.lineno >= 2 else ""
+                                wrapped = first[: elt.col_offset].rstrip().endswith("(") or prev.endswith("(")
+                                if not wrapped and '"""' not in first and "'''" not in first:
+                                    self.fail(f"ISC004 implicit string concat in {py}:{elt.lineno}")
+                for line_no, line in enumerate(lines, start=1):
+                    if line.startswith(("import ", "from ")) and len(line) > 88:
+                        self.fail(f"I001 import line > 88 chars in {py}:{line_no}")
 
 
 if __name__ == "__main__":

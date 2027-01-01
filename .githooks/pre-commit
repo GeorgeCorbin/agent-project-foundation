@@ -6,7 +6,4 @@ cd "$REPO_ROOT"
 
 echo "[pre-commit] Running workflow, secret, file-size, and lint checks..."
 
-python3 tools/workflow.py check "$REPO_ROOT"
-python3 tools/checks/secrets.py --staged --repo "$REPO_ROOT"
-python3 tools/checks/file_size.py --staged --repo "$REPO_ROOT"
 python3 tools/checks/runner.py --mode pre-commit --repo "$REPO_ROOT"

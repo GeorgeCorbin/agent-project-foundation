@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -121,7 +122,39 @@ def is_ignored_path(repo_root: Path, path: Path) -> bool:
         parts = path.relative_to(repo_root).parts
     except ValueError:
         parts = path.parts
-    return bool(set(parts) & IGNORED_DIRS)
+    return not IGNORED_DIRS.isdisjoint(parts)
+
+
+def git_staged_files(repo_root: Path) -> list[str]:
+    result = subprocess.run(
+        ["git", "diff", "--cached", "-z", "--name-only", "--diff-filter=ACMR"],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    if result.returncode != 0:
+        return []
+    return [entry for entry in result.stdout.split("\0") if entry]
+
+
+def git_tracked_files(repo_root: Path) -> list[str]:
+    result = subprocess.run(
+        ["git", "ls-files", "-z"],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    if result.returncode == 0 and result.stdout:
+        return [entry for entry in result.stdout.split("\0") if entry]
+    return [
+        p.relative_to(repo_root).as_posix()
+        for p in sorted(repo_root.rglob("*"))
+        if p.is_file() and not is_ignored_path(repo_root, p)
+    ]
 
 
 def detect_node_pm(repo_root: Path) -> str | None:

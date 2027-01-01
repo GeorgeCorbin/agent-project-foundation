@@ -3,15 +3,24 @@ from __future__ import annotations
 
 import argparse
 import re
-import subprocess
+import stat
 import sys
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from tools.checks.config import find_repo_root, is_ignored_path, load_config
+from tools.checks.config import (
+    find_repo_root,
+    git_staged_files,
+    git_tracked_files,
+    load_config,
+)
+
+BINARY_SNIFF_BYTES = 8192
 
 SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("Private Key", re.compile(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----")),
@@ -24,7 +33,10 @@ SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("Google API Key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
     (
         "Database URL With Credentials",
-        re.compile(r"\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis)://[^:\s/]+:[^@\s]{8,}@(?!localhost\b|127\.0\.0\.1\b)"),
+        re.compile(
+            r"\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis)://"
+            r"[^:\s/]+:[^@\s]{8,}@(?!localhost\b|127\.0\.0\.1\b)"
+        ),
     ),
     (
         "Hardcoded Secret Assignment",
@@ -33,6 +45,19 @@ SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"""\s*[:=]\s*['"]([A-Za-z0-9+/=_-]{20,})['"]"""
         ),
     ),
+)
+
+MASTER_SECRET_RE = re.compile(
+    r"PRIVATE KEY"
+    r"|AKIA|ASIA"
+    r"|gh[pousr]_"
+    r"|github_pat_"
+    r"|sk-"
+    r"|[sr]k_live_"
+    r"|xox[baprs]-"
+    r"|AIza"
+    r"|(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis)://"
+    r"|(?i:api_key|apikey|secret_key|client_secret|access_token|auth_token|private_key|db_password)"
 )
 
 PLACEHOLDER_MARKERS = (
@@ -58,6 +83,42 @@ class SecretFinding:
     kind: str
 
 
+def _has_trigger_token(text: str) -> bool:
+    """Fast C-level substring gate (sound superset of MASTER_SECRET_RE)."""
+    # Python 3.9's SRE engine backtracks across alternations with (?i:...), so
+    # pre-screening lowercase substrings avoids ~6x slower full-file regex scans.
+    low = text.lower()
+    return (
+        "private key" in low
+        or "akia" in low
+        or "asia" in low
+        or "ghp_" in low
+        or "gho_" in low
+        or "ghu_" in low
+        or "ghs_" in low
+        or "ghr_" in low
+        or "github_pat_" in low
+        or "sk-" in low
+        or "_live_" in low
+        or "xox" in low
+        or "aiza" in low
+        or "postgres://" in low
+        or "postgresql://" in low
+        or "mysql://" in low
+        or "mongodb://" in low
+        or "mongodb+srv://" in low
+        or "redis://" in low
+        or "api_key" in low
+        or "apikey" in low
+        or "secret_key" in low
+        or "client_secret" in low
+        or "access_token" in low
+        or "auth_token" in low
+        or "private_key" in low
+        or "db_password" in low
+    )
+
+
 def is_placeholder(text: str) -> bool:
     lowered = text.lower()
     if any(marker in lowered for marker in PLACEHOLDER_MARKERS):
@@ -65,7 +126,7 @@ def is_placeholder(text: str) -> bool:
     return "${" in text or "process.env" in text or "os.environ" in text
 
 
-def is_allowlisted(rel_path: str, allowlist: list[str]) -> bool:
+def is_allowlisted(rel_path: str, allowlist: Sequence[str]) -> bool:
     norm = rel_path.replace("\\", "/").lstrip("./")
     for entry in allowlist:
         clean = entry.replace("\\", "/").lstrip("./")
@@ -77,9 +138,15 @@ def is_allowlisted(rel_path: str, allowlist: list[str]) -> bool:
 
 
 def scan_text(text: str, path_label: str = "<input>") -> list[SecretFinding]:
+    if not _has_trigger_token(text) or not MASTER_SECRET_RE.search(text):
+        return []
     findings: list[SecretFinding] = []
     for line_no, line in enumerate(text.splitlines(), start=1):
-        if "secret-scan-ignore" in line:
+        if (
+            "secret-scan-ignore" in line
+            or not _has_trigger_token(line)
+            or not MASTER_SECRET_RE.search(line)
+        ):
             continue
         for kind, pattern in SECRET_PATTERNS:
             match = pattern.search(line)
@@ -88,54 +155,62 @@ def scan_text(text: str, path_label: str = "<input>") -> list[SecretFinding]:
     return findings
 
 
-def git_staged_files(repo_root: Path) -> list[str]:
-    result = subprocess.run(
-        ["git", "diff", "--cached", "-z", "--name-only", "--diff-filter=ACMR"],
-        cwd=repo_root,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if result.returncode != 0:
-        return []
-    return [entry for entry in result.stdout.split("\0") if entry]
+def _read_text_if_not_binary(full: Path) -> str | None:
+    try:
+        st = full.stat()
+        if not stat.S_ISREG(st.st_mode):
+            return None
+        with full.open("rb") as handle:
+            head = handle.read(BINARY_SNIFF_BYTES)
+            if b"\x00" in head:
+                return None
+            raw = head if st.st_size <= BINARY_SNIFF_BYTES else head + handle.read()
+    except OSError:
+        return None
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
 
 
-def git_tracked_files(repo_root: Path) -> list[str]:
-    result = subprocess.run(
-        ["git", "ls-files", "-z"],
-        cwd=repo_root,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if result.returncode == 0 and result.stdout:
-        return [entry for entry in result.stdout.split("\0") if entry]
-    return [
-        p.relative_to(repo_root).as_posix()
-        for p in sorted(repo_root.rglob("*"))
-        if p.is_file() and not is_ignored_path(repo_root, p)
-    ]
-
-
-def scan_paths(repo_root: Path, rel_paths: list[str]) -> list[SecretFinding]:
-    cfg = load_config(repo_root).get("secrets", {})
+def scan_paths(
+    repo_root: Path,
+    rel_paths: Sequence[str],
+    *,
+    secrets_cfg: dict[str, Any] | None = None,
+) -> list[SecretFinding]:
+    cfg = secrets_cfg if secrets_cfg is not None else load_config(repo_root).get("secrets", {})
     if not cfg.get("enabled", True):
         return []
-    allowlist = list(cfg.get("allowlistPaths", []))
+    allowlist = tuple(cfg.get("allowlistPaths", ()))
     findings: list[SecretFinding] = []
     for rel in rel_paths:
         if is_allowlisted(rel, allowlist):
             continue
-        full = repo_root / rel
-        if not full.is_file():
-            continue
-        try:
-            content = full.read_text(encoding="utf-8")
-        except (UnicodeDecodeError, OSError):
+        content = _read_text_if_not_binary(repo_root / rel)
+        if content is None:
             continue
         findings.extend(scan_text(content, rel))
     return findings
+
+
+def run_secret_scan(
+    repo_root: Path,
+    targets: Sequence[str],
+    *,
+    secrets_cfg: dict[str, Any] | None = None,
+) -> tuple[int, str]:
+    """Scan target files and return (exit_code, formatted_report) without printing."""
+    findings = scan_paths(repo_root, targets, secrets_cfg=secrets_cfg)
+    if findings:
+        lines = ["Secret scan FAILED:"]
+        for item in findings:
+            lines.append(f"  - {item.path}:{item.line}: possible {item.kind}")
+        lines.append(
+            "Remove secrets or mark intentional test fixtures with 'secret-scan-ignore'."
+        )
+        return 1, "\n".join(lines)
+    return 0, f"Secret scan passed ({len(targets)} files checked)."
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -155,15 +230,9 @@ def main(argv: list[str] | None = None) -> int:
     else:
         targets = git_tracked_files(repo_root)
 
-    findings = scan_paths(repo_root, targets)
-    if findings:
-        print("Secret scan FAILED:")
-        for item in findings:
-            print(f"  - {item.path}:{item.line}: possible {item.kind}")
-        print("Remove secrets or mark intentional test fixtures with 'secret-scan-ignore'.")
-        return 1
-    print(f"Secret scan passed ({len(targets)} files checked).")
-    return 0
+    rc, output = run_secret_scan(repo_root, targets)
+    print(output)
+    return rc
 
 
 if __name__ == "__main__":
