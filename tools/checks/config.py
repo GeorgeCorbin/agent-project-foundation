@@ -112,7 +112,7 @@ def load_config(repo_root: Path | None = None) -> dict[str, Any]:
         return deep_merge(DEFAULT_CONFIG, {})
     raw = json.loads(config_path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
-        raise ValueError("checks.json must contain a JSON object")
+        raise TypeError("checks.json must contain a JSON object")
     return deep_merge(DEFAULT_CONFIG, raw)
 
 

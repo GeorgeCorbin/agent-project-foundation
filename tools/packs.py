@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import json
 import shutil
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
 KNOWN_PACK_SKILLS: dict[str, list[str]] = {
     "mobile": ["mobile-ui-ux"],
@@ -91,9 +91,12 @@ def resolve_requested_packs(
             if not name or name == "none":
                 continue
             if name == "auto":
-                if "mobile" in available and detect_mobile_signals(target_root):
-                    if "mobile" not in resolved:
-                        resolved.append("mobile")
+                if (
+                    "mobile" in available
+                    and detect_mobile_signals(target_root)
+                    and "mobile" not in resolved
+                ):
+                    resolved.append("mobile")
                 continue
             if name not in available:
                 known = ", ".join(sorted(available)) or "none"

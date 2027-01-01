@@ -121,7 +121,7 @@ def parse_frontmatter(text: str, label: str) -> tuple[str, str]:
 
 
 def extract_yaml_scalar(front: str, key: str) -> str | None:
-    single = re.search(rf"^{re.escape(key)}:\s*(.+)$", front, re.M)
+    single = re.search(rf"^{re.escape(key)}:\s*(.+)$", front, re.MULTILINE)
     if not single:
         return None
     raw = single.group(1).strip()
@@ -203,6 +203,14 @@ def validate_configs(root: Path) -> list[str]:
     return errors
 
 
+def _format_role_markdown(
+    role: str, desc: str, prompt: str, metadata: dict[str, object]
+) -> str:
+    fields = {"name": role, "description": desc, **metadata}
+    header = "".join(f"{k}: {json.dumps(v, ensure_ascii=False)}\n" for k, v in fields.items())
+    return f"---\n{header}---\n\n{prompt}"
+
+
 def derive(root: Path) -> dict[str, str]:
     """Derive all native multi-client workflow files and mirrored skills from sources."""
     def read(name: str) -> str:
@@ -253,13 +261,6 @@ def derive(root: Path) -> dict[str, str]:
             f"{k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in codex_cfg.items()
         )
 
-        def write_md(path: str, metadata: dict[str, object]) -> None:
-            fields = {"name": role, "description": desc, **metadata}
-            header = "".join(
-                f"{k}: {json.dumps(v, ensure_ascii=False)}\n" for k, v in fields.items()
-            )
-            files[path] = f"---\n{header}---\n\n{prompt}"
-
         can_write = role == "builder"
         can_run = role != "researcher"
         gem_tools = ["list_directory", "read_file", "glob", "grep_search"]
@@ -274,9 +275,13 @@ def derive(root: Path) -> dict[str, str]:
             ag_tools += ["run_command"]
             copilot_tools += ["execute"]
 
-        write_md(f".gemini/agents/{role}.md", {"kind": "local", "tools": gem_tools})
-        write_md(
-            f".agents/agents/{role}.md",
+        files[f".gemini/agents/{role}.md"] = _format_role_markdown(
+            role, desc, prompt, {"kind": "local", "tools": gem_tools}
+        )
+        files[f".agents/agents/{role}.md"] = _format_role_markdown(
+            role,
+            desc,
+            prompt,
             {
                 "tools": ag_tools,
                 "subagent": True,
@@ -285,15 +290,18 @@ def derive(root: Path) -> dict[str, str]:
                 "commandExecutionPolicy": "sandbox",
             },
         )
-        write_md(f".github/agents/{role}.agent.md", {"tools": copilot_tools})
-        write_md(
-            f".cursor/agents/{role}.md",
-            {"model": "inherit", "readonly": not can_write},
+        files[f".github/agents/{role}.agent.md"] = _format_role_markdown(
+            role, desc, prompt, {"tools": copilot_tools}
+        )
+        files[f".cursor/agents/{role}.md"] = _format_role_markdown(
+            role, desc, prompt, {"model": "inherit", "readonly": not can_write}
         )
         denied = [] if can_write else (["edit"] if can_run else ["edit", "shell"])
         guards = [{"action": a, "resource": "*", "effect": "deny"} for a in denied]
-        write_md(
-            f".opencode/agents/{role}.md",
+        files[f".opencode/agents/{role}.md"] = _format_role_markdown(
+            role,
+            desc,
+            prompt,
             {"mode": "subagent", **({"permissions": guards} if guards else {})},
         )
 
@@ -490,7 +498,7 @@ def cmd_init(
         new_notes,
         text,
         count=1,
-        flags=re.S,
+        flags=re.DOTALL,
     )
     if count != 1:
         raise SystemExit("Could not locate '## Project notes' section in .claude/CLAUDE.md")

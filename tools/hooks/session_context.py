@@ -27,11 +27,11 @@ def summarize_tasks(repo_root: Path) -> dict[str, int]:
     if not tasks_path.is_file():
         return counts
     text = tasks_path.read_text(encoding="utf-8", errors="ignore")
-    counts["todo"] = len(re.findall(r"^\s*[-*]\s+\[ \]", text, re.M))
-    counts["in_progress"] = len(re.findall(r"^\s*[-*]\s+\[~\]", text, re.M))
-    counts["in_review"] = len(re.findall(r"^\s*[-*]\s+\[\?\]", text, re.M))
-    counts["blocked"] = len(re.findall(r"^\s*[-*]\s+\[!\]", text, re.M))
-    counts["done"] = len(re.findall(r"^\s*[-*]\s+\[x\]", text, re.M | re.I))
+    counts["todo"] = len(re.findall(r"^\s*[-*]\s+\[ \]", text, re.MULTILINE))
+    counts["in_progress"] = len(re.findall(r"^\s*[-*]\s+\[~\]", text, re.MULTILINE))
+    counts["in_review"] = len(re.findall(r"^\s*[-*]\s+\[\?\]", text, re.MULTILINE))
+    counts["blocked"] = len(re.findall(r"^\s*[-*]\s+\[!\]", text, re.MULTILINE))
+    counts["done"] = len(re.findall(r"^\s*[-*]\s+\[x\]", text, re.MULTILINE | re.IGNORECASE))
     return counts
 
 

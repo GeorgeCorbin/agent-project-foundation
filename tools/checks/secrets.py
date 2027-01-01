@@ -62,9 +62,7 @@ def is_placeholder(text: str) -> bool:
     lowered = text.lower()
     if any(marker in lowered for marker in PLACEHOLDER_MARKERS):
         return True
-    if "${" in text or "process.env" in text or "os.environ" in text:
-        return True
-    return False
+    return "${" in text or "process.env" in text or "os.environ" in text
 
 
 def is_allowlisted(rel_path: str, allowlist: list[str]) -> bool:
