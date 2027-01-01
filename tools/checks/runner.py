@@ -32,7 +32,6 @@ from tools.checks.coverage_gate import run_coverage_gate
 from tools.checks.file_size import run_file_size_check
 from tools.checks.secrets import run_secret_scan
 
-
 _WORKFLOW_PREFIXES = (
     ".claude/",
     ".agents/",

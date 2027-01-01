@@ -276,7 +276,7 @@ def run_with_coverage_py(
             omit=omit,
         )
         cov.start()
-    except Exception:
+    except (ImportError, RuntimeError, OSError, AttributeError, TypeError, ValueError):
         return None
     try:
         result = fn()
