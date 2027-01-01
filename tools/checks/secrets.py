@@ -86,8 +86,8 @@ class SecretFinding:
 def _has_trigger_token(text: str) -> bool:
     """Fast C-level substring gate (sound superset of MASTER_SECRET_RE)."""
     # Python 3.9's SRE engine backtracks across alternations with (?i:...), so
-    # pre-screening lowercase substrings avoids ~6x slower full-file regex scans.
-    low = text.lower()
+    # pre-screening casefolded substrings avoids ~6x slower full-file regex scans.
+    low = text.casefold()
     return (
         "private key" in low
         or "akia" in low

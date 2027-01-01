@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import importlib.util
 import inspect
 import json
 import os
@@ -24,7 +25,7 @@ from tools.checks.config import (
     IGNORED_DIRS,
     detect_node_pm,
     find_repo_root,
-    is_ignored_path,
+    iter_repo_files,
     load_config,
 )
 
@@ -104,7 +105,7 @@ def resolve_python_source_dirs(repo_root: Path, configured: list[str] | str) -> 
     dirs: list[str] = []
     for candidate in ("src", "app"):
         base = repo_root / candidate
-        if base.is_dir() and any(base.rglob("*.py")):
+        if base.is_dir() and iter_repo_files(repo_root, base, (".py",)):
             dirs.append(candidate)
     if (repo_root / "tests/test_workflow.py").is_file() and (repo_root / "tools").is_dir():
         dirs.append("tools")
@@ -117,8 +118,8 @@ def discover_python_sources(repo_root: Path, source_dirs: list[str]) -> list[Pat
         base = repo_root / rel
         if not base.is_dir():
             continue
-        for py in sorted(base.rglob("*.py")):
-            if is_ignored_path(repo_root, py) or py.name.startswith("test_") or py.name.endswith("_test.py"):
+        for py in iter_repo_files(repo_root, base, (".py",)):
+            if py.name.startswith("test_") or py.name.endswith("_test.py"):
                 continue
             files.append(py.resolve())
     return files
@@ -129,8 +130,7 @@ def has_python_tests(tests_dir: Path) -> bool:
         return False
     return any(
         p.name.startswith("test") or p.name.endswith("_test.py")
-        for p in tests_dir.rglob("*.py")
-        if "__pycache__" not in p.parts
+        for p in iter_repo_files(tests_dir, suffixes=(".py",))
     )
 
 
@@ -252,14 +252,64 @@ def run_with_monitoring(
     return result, hits
 
 
+def run_with_coverage_py(
+    repo_root: Path,
+    fn: Callable[[], _T],
+    ignored_dirs: frozenset[str] = IGNORED_DIRS,
+) -> tuple[_T, dict[Path, set[int]]] | None:
+    """Run fn under coverage.py CTracer if available; return None to fall back."""
+    if importlib.util.find_spec("coverage") is None:
+        return None
+    repo_real = os.path.realpath(str(repo_root))
+    repo_prefix = repo_real if repo_real.endswith(os.sep) else repo_real + os.sep
+    omit = [os.path.join(repo_real, "tests", "*")]
+    for d in sorted(ignored_dirs):
+        omit.append(os.path.join(repo_real, d, "*"))
+    cov: Any = None
+    started = False
+    try:
+        import coverage
+
+        cov = coverage.Coverage(
+            data_file=None,
+            branch=False,
+            source=[repo_real],
+            omit=omit,
+        )
+        cov.start()
+        started = True
+    except Exception:
+        if started and cov is not None:
+            cov.stop()
+        return None
+    try:
+        result = fn()
+    finally:
+        cov.stop()
+    hits: dict[Path, set[int]] = {}
+    cov_data = cov.get_data()
+    for fname in cov_data.measured_files():
+        resolved = _resolve_repo_source(fname, repo_prefix, ignored_dirs)
+        if resolved is None:
+            continue
+        lines = cov_data.lines(fname)
+        if lines:
+            hits[Path(resolved)] = set(lines)
+    return result, hits
+
+
 def run_with_repo_tracer(
     repo_root: Path,
     fn: Callable[[], _T],
     ignored_dirs: frozenset[str] = IGNORED_DIRS,
 ) -> tuple[_T, dict[Path, set[int]]]:
-    """Run fn using sys.monitoring on Python 3.12+ or cached sys.settrace on 3.9-3.11."""
+    """Run fn with sys.monitoring (3.12+), coverage.py CTracer (<3.12), or settrace."""
     if hasattr(sys, "monitoring"):
         return run_with_monitoring(repo_root, fn, ignored_dirs)
+    if sys.version_info < (3, 12):
+        cov_result = run_with_coverage_py(repo_root, fn, ignored_dirs)
+        if cov_result is not None:
+            return cov_result
     return run_with_settrace(repo_root, fn, ignored_dirs)
 
 
@@ -275,6 +325,7 @@ def _build_worker_code() -> str:
             _make_line_tracer,
             run_with_settrace,
             run_with_monitoring,
+            run_with_coverage_py,
             run_with_repo_tracer,
         )
     )

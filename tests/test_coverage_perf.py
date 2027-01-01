@@ -337,6 +337,109 @@ class RepoTracerTests(unittest.TestCase):
             failed = coverage_gate.run_python_stdlib_coverage(self.repo, 80.0, True, ["src"])
             self.assertFalse(failed.passed)
 
+    def test_coverage_py_ctracer_path_and_fallbacks(self) -> None:
+        # Missing coverage.py returns None cleanly
+        with patch("importlib.util.find_spec", return_value=None):
+            self.assertIsNone(coverage_gate.run_with_coverage_py(self.repo, lambda: 7))
+
+        # Happy path with fake coverage.py module under a repo whose parent contains "build"
+        nested_repo = self.root / "build" / "nested-repo"
+        nested_src = nested_repo / "src/mod.py"
+        nested_empty = nested_repo / "src/empty.py"
+        nested_test = nested_repo / "tests/test_mod.py"
+        nested_ignored = nested_repo / "build/gen.py"
+        for p in (nested_src, nested_empty, nested_test, nested_ignored):
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text("X = 1\n", encoding="utf-8")
+
+        events: list[str] = []
+        captured_kwargs: dict[str, Any] = {}
+
+        class _FakeCovData:
+            def measured_files(self) -> list[str]:
+                return [
+                    str(nested_src),
+                    str(nested_empty),
+                    str(nested_test),
+                    str(nested_ignored),
+                    str(self.outside_path),
+                ]
+
+            def __init__(self, outside_path: Path) -> None:
+                self.outside_path = outside_path
+
+            def lines(self, fname: str) -> list[int] | None:
+                if fname == str(nested_empty):
+                    return []
+                return [1, 3]
+
+        outside_path = self.outside
+
+        class _FakeCoverage:
+            def __init__(self, **kwargs: Any) -> None:
+                captured_kwargs.update(kwargs)
+
+            def start(self) -> None:
+                events.append("start")
+
+            def stop(self) -> None:
+                events.append("stop")
+
+            def get_data(self) -> _FakeCovData:
+                return _FakeCovData(outside_path)
+
+        fake_mod = types.SimpleNamespace(Coverage=_FakeCoverage)
+        with patch("importlib.util.find_spec", return_value=object()), patch.dict(
+            sys.modules, {"coverage": fake_mod}
+        ):
+            res = coverage_gate.run_with_coverage_py(nested_repo, lambda: "done")
+            self.assertEqual(res, ("done", {nested_src.resolve(): {1, 3}}))
+            self.assertEqual(events, ["start", "stop"])
+            self.assertIsNone(captured_kwargs["data_file"])
+            self.assertFalse(captured_kwargs["branch"])
+            self.assertNotIn("*/build/*", captured_kwargs["omit"])
+
+            # fn() exception propagates and still calls stop()
+            events.clear()
+            with self.assertRaises(RuntimeError):
+                coverage_gate.run_with_coverage_py(
+                    nested_repo, lambda: (_ for _ in ()).throw(RuntimeError("boom"))
+                )
+            self.assertEqual(events, ["start", "stop"])
+
+        # Init failure falls back cleanly (returns None)
+        class _BrokenCoverage:
+            def __init__(self, **_kwargs: Any) -> None:
+                raise RuntimeError("no ctr")
+
+        broken_mod = types.SimpleNamespace(Coverage=_BrokenCoverage)
+        with patch("importlib.util.find_spec", return_value=object()), patch.dict(
+            sys.modules, {"coverage": broken_mod}
+        ):
+            self.assertIsNone(coverage_gate.run_with_coverage_py(nested_repo, lambda: 1))
+
+        # run_with_repo_tracer dispatches to coverage.py on Python < 3.12 when monitoring absent
+        with patch.object(sys, "version_info", (3, 11, 0)), patch(
+            "tools.checks.coverage_gate.run_with_coverage_py",
+            return_value=("cov", {self.src_file.resolve(): {1}}),
+        ) as mock_cov, patch("tools.checks.coverage_gate.run_with_settrace") as mock_st:
+            out = coverage_gate.run_with_repo_tracer(self.repo, lambda: "x")
+        self.assertEqual(out, ("cov", {self.src_file.resolve(): {1}}))
+        mock_cov.assert_called_once()
+        mock_st.assert_not_called()
+
+        # Falls back to settrace when run_with_coverage_py returns None
+        with patch.object(sys, "version_info", (3, 11, 0)), patch(
+            "tools.checks.coverage_gate.run_with_coverage_py",
+            return_value=None,
+        ), patch(
+            "tools.checks.coverage_gate.run_with_settrace",
+            return_value=("st", {}),
+        ) as mock_st2:
+            out2 = coverage_gate.run_with_repo_tracer(self.repo, lambda: "x")
+        self.assertEqual(out2, ("st", {}))
+        mock_st2.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -25,6 +25,8 @@ from tools.checks.config import (
 )
 
 HEADER_BYTES = 4096
+HEADER_MAX_BYTES = 65536
+HEADER_LINES = 10
 
 SOURCE_EXTENSIONS = frozenset({
     ".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs",
@@ -121,13 +123,19 @@ def has_ignore_pragma(text: str, pragma: str, rel_path: str = "") -> bool:
 
 
 def _read_text_header(full: Path) -> tuple[int, str] | None:
-    """Stat file size and decode only the first 4KB header; return None for binary/missing."""
+    """Stat file size and decode up to 10 lines (bounded 4KB-64KB); None for binary/missing."""
     try:
         st = full.stat()
         if not stat.S_ISREG(st.st_mode):
             return None
         with full.open("rb") as handle:
             head = handle.read(HEADER_BYTES)
+            if head.count(b"\n") < HEADER_LINES and st.st_size > HEADER_BYTES:
+                while len(head) < HEADER_MAX_BYTES and head.count(b"\n") < HEADER_LINES:
+                    chunk = handle.read(min(HEADER_BYTES, HEADER_MAX_BYTES - len(head)))
+                    if not chunk:
+                        break
+                    head += chunk
     except OSError:
         return None
 
@@ -135,7 +143,7 @@ def _read_text_header(full: Path) -> tuple[int, str] | None:
         return None
     decoder = codecs.getincrementaldecoder("utf-8")()
     try:
-        head_text = decoder.decode(head, final=st.st_size <= HEADER_BYTES)
+        head_text = decoder.decode(head, final=st.st_size <= len(head))
     except UnicodeDecodeError:
         return None
     return st.st_size, head_text
@@ -166,7 +174,7 @@ def git_head_bytes_batch(
     sizes: dict[str, int | None] = {}
     batch_paths: list[str] = []
     for rel in rel_paths:
-        if "\n" in rel:
+        if "\n" in rel or "\r" in rel:
             sizes[rel] = git_head_bytes(repo_root, rel)
         else:
             batch_paths.append(rel)
@@ -188,7 +196,7 @@ def git_head_bytes_batch(
             sizes[rel] = None
         return sizes
 
-    lines = result.stdout.splitlines()
+    lines = [line for line in result.stdout.split("\n") if line]
     for idx, rel in enumerate(batch_paths):
         if idx >= len(lines):
             sizes[rel] = None

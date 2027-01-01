@@ -2,9 +2,9 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import io
 import json
-import py_compile
 import shutil
 import subprocess
 import sys
@@ -21,14 +21,54 @@ from tools import workflow
 from tools.checks.config import (
     detect_node_pm,
     find_repo_root,
+    git_changed_files,
     git_staged_files,
     git_tracked_files,
     is_ignored_path,
+    iter_repo_files,
     load_config,
 )
 from tools.checks.coverage_gate import run_coverage_gate
 from tools.checks.file_size import run_file_size_check
 from tools.checks.secrets import run_secret_scan
+
+
+_WORKFLOW_PREFIXES = (
+    ".claude/",
+    ".agents/",
+    ".codex/",
+    ".gemini/",
+    ".cursor/",
+    ".github/",
+    ".opencode/",
+    "packs/",
+)
+
+_WORKFLOW_FILES = frozenset(
+    {
+        "tools/workflow.py",
+        "tools/hook_configs.py",
+        "tools/packs.py",
+        "AGENTS.md",
+        "GEMINI.md",
+        ".devin.md",
+        "checks.json",
+    }
+)
+
+_STACK_EXTENSIONS: dict[str, tuple[str, ...]] = {
+    "python": (".py",),
+    "node": (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts"),
+    "go": (".go",),
+    "rust": (".rs",),
+}
+
+_STACK_FILENAMES: dict[str, frozenset[str]] = {
+    "python": frozenset({"pyproject.toml", "requirements.txt"}),
+    "node": frozenset({"package.json", "tsconfig.json"}),
+    "go": frozenset({"go.mod", "go.sum"}),
+    "rust": frozenset({"Cargo.toml", "Cargo.lock"}),
+}
 
 
 @dataclass(frozen=True)
@@ -86,6 +126,7 @@ def _list_python_files(repo_root: Path, rel_paths: Sequence[str] | None = None) 
         cwd=repo_root,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=False,
     )
     if result.returncode == 0 and result.stdout:
@@ -97,8 +138,8 @@ def _list_python_files(repo_root: Path, rel_paths: Sequence[str] | None = None) 
         )
     return [
         p
-        for p in sorted(repo_root.rglob("*.py"))
-        if not is_ignored_path(repo_root, p)
+        for p in iter_repo_files(repo_root, suffixes=(".py",))
+        if p.is_file()
     ]
 
 
@@ -109,9 +150,10 @@ def check_python_syntax(
     errors: list[str] = []
     for py in py_files:
         try:
-            py_compile.compile(str(py), doraise=True)
-        except py_compile.PyCompileError as exc:
-            errors.append(str(exc))
+            source_bytes = py.read_bytes()
+            compile(source_bytes, str(py), "exec", dont_inherit=True)
+        except (SyntaxError, ValueError, OSError) as exc:
+            errors.append(f"{py}: {exc}")
     if errors:
         return StepOutcome("python:syntax", "FAIL", "; ".join(errors[:3]))
     return StepOutcome(
@@ -119,25 +161,112 @@ def check_python_syntax(
     )
 
 
+def _needs_workflow_check(rel_paths: Sequence[str]) -> bool:
+    for raw in rel_paths:
+        norm = raw.replace("\\", "/")
+        if norm in _WORKFLOW_FILES or norm.startswith(_WORKFLOW_PREFIXES):
+            return True
+    return False
+
+
+def _affected_stacks(stacks: list[str], rel_paths: Sequence[str]) -> list[str]:
+    affected: list[str] = []
+    norm_paths = [raw.replace("\\", "/") for raw in rel_paths]
+    for stack in stacks:
+        exts = _STACK_EXTENSIONS.get(stack, ())
+        names = _STACK_FILENAMES.get(stack, frozenset())
+        if any(p.endswith(exts) or Path(p).name in names for p in norm_paths):
+            affected.append(stack)
+    return affected
+
+
+def discover_changed_tests(
+    repo_root: Path, changed_paths: Sequence[str]
+) -> list[str]:
+    """Map changed Python files to matching existing tests/test_*.py modules."""
+    matched: set[str] = set()
+
+    def _add_if_exists(rel_test: str) -> None:
+        if (repo_root / rel_test).is_file():
+            matched.add(rel_test)
+
+    for raw in changed_paths:
+        norm = raw.replace("\\", "/")
+        if not norm.endswith(".py"):
+            continue
+        if norm.startswith("tests/"):
+            if Path(norm).name.startswith("test_"):
+                _add_if_exists(norm)
+            continue
+        if norm.startswith("tools/hooks/"):
+            _add_if_exists("tests/test_hooks.py")
+        elif norm == "tools/packs.py":
+            _add_if_exists("tests/test_packs.py")
+        elif norm in ("tools/workflow.py", "tools/hook_configs.py"):
+            _add_if_exists("tests/test_workflow.py")
+        elif norm == "tools/checks/coverage_gate.py":
+            _add_if_exists("tests/test_coverage_perf.py")
+            _add_if_exists("tests/test_checks.py")
+        elif norm.startswith("tools/checks/"):
+            _add_if_exists("tests/test_checks.py")
+            if norm in ("tools/checks/config.py", "tools/checks/runner.py"):
+                _add_if_exists("tests/test_changed_mode.py")
+        stem = Path(norm).stem
+        if stem and stem != "__init__":
+            _add_if_exists(f"tests/test_{stem}.py")
+    return sorted(matched)
+
+
+def _run_changed_tests(repo_root: Path, test_files: Sequence[str]) -> StepOutcome:
+    if not test_files:
+        return StepOutcome(
+            "tests:changed", "SKIP", "No matching test modules for changed files"
+        )
+    if importlib.util.find_spec("pytest") is not None:
+        cmd = [sys.executable, "-m", "pytest", "-q", *test_files]
+    else:
+        cmd = [sys.executable, "-m", "unittest", *test_files]
+    ok, out = run_cmd(cmd, repo_root, print_on_fail=False)
+    if not ok and out:
+        print(out)
+    detail = (
+        f"{len(test_files)} test module(s) passed"
+        if ok
+        else (out.splitlines()[-1][:240] if out else "Targeted tests failed")
+    )
+    return StepOutcome("tests:changed", "PASS" if ok else "FAIL", detail)
+
+
 def _run_stack_linters_captured(
     repo_root: Path,
     stacks: list[str],
     *,
     rel_paths: Sequence[str] | None = None,
+    changed_only: bool = False,
 ) -> tuple[list[StepOutcome], list[str]]:
     outcomes: list[StepOutcome] = []
     logs: list[str] = []
 
     if "python" in stacks:
-        outcomes.append(check_python_syntax(repo_root, rel_paths))
-        if shutil.which("ruff"):
-            ok, out = run_cmd(["ruff", "check", "."], repo_root, print_on_fail=False)
-            if not ok and out:
-                logs.append(out)
-            outcomes.append(StepOutcome("python:ruff", "PASS" if ok else "FAIL", out[:240]))
-        else:
-            outcomes.append(StepOutcome("python:ruff", "SKIP", "ruff not installed"))
-        if shutil.which("mypy") and (repo_root / "pyproject.toml").is_file():
+        py_files = _list_python_files(repo_root, rel_paths)
+        py_rel = [p.relative_to(repo_root).as_posix() for p in py_files]
+        if not changed_only or py_rel:
+            outcomes.append(check_python_syntax(repo_root, rel_paths))
+            if shutil.which("ruff"):
+                ruff_cmd = (
+                    ["ruff", "check", "--", *py_rel]
+                    if changed_only
+                    else ["ruff", "check", "."]
+                )
+                ok, out = run_cmd(ruff_cmd, repo_root, print_on_fail=False)
+                if not ok and out:
+                    logs.append(out)
+                outcomes.append(
+                    StepOutcome("python:ruff", "PASS" if ok else "FAIL", out[:240])
+                )
+            else:
+                outcomes.append(StepOutcome("python:ruff", "SKIP", "ruff not installed"))
+        if not changed_only and shutil.which("mypy") and (repo_root / "pyproject.toml").is_file():
             ok, out = run_cmd(["mypy", "."], repo_root, print_on_fail=False)
             if not ok and out:
                 logs.append(out)
@@ -185,8 +314,11 @@ def run_stack_linters(
     stacks: list[str],
     *,
     rel_paths: Sequence[str] | None = None,
+    changed_only: bool = False,
 ) -> list[StepOutcome]:
-    outcomes, logs = _run_stack_linters_captured(repo_root, stacks, rel_paths=rel_paths)
+    outcomes, logs = _run_stack_linters_captured(
+        repo_root, stacks, rel_paths=rel_paths, changed_only=changed_only
+    )
     for msg in logs:
         print(msg)
     return outcomes
@@ -197,6 +329,42 @@ def _run_workflow_captured(repo_root: Path) -> tuple[StepOutcome, str]:
     with redirect_stdout(buf):
         wf_ok = workflow.cmd_check(repo_root) == 0
     return StepOutcome("workflow:check", "PASS" if wf_ok else "FAIL"), buf.getvalue().rstrip()
+
+
+def _run_changed_suite(repo_root: Path, stacks: list[str]) -> list[StepOutcome]:
+    changed = git_changed_files(repo_root)
+    if not changed:
+        return [StepOutcome("changed:clean", "PASS", "No modified or untracked files")]
+
+    outcomes: list[StepOutcome] = []
+    if _needs_workflow_check(changed):
+        wf_outcome, wf_out = _run_workflow_captured(repo_root)
+        if wf_out:
+            print(wf_out)
+        outcomes.append(wf_outcome)
+
+    sec_rc, sec_out = run_secret_scan(repo_root, changed)
+    print(sec_out)
+    outcomes.append(StepOutcome("security:secrets", "PASS" if sec_rc == 0 else "FAIL"))
+
+    size_rc, size_out = run_file_size_check(
+        repo_root, changed, ratchet_against_head=True
+    )
+    print(size_out)
+    outcomes.append(StepOutcome("hygiene:file-size", "PASS" if size_rc == 0 else "FAIL"))
+
+    affected = _affected_stacks(stacks, changed)
+    if affected:
+        outcomes.extend(
+            run_stack_linters(
+                repo_root, affected, rel_paths=changed, changed_only=True
+            )
+        )
+
+    if any(p.endswith(".py") for p in changed):
+        matched_tests = discover_changed_tests(repo_root, changed)
+        outcomes.append(_run_changed_tests(repo_root, matched_tests))
+    return outcomes
 
 
 def _run_pre_commit_suite(repo_root: Path, stacks: list[str]) -> list[StepOutcome]:
@@ -265,6 +433,8 @@ def run_suite(repo_root: Path, mode: str) -> list[StepOutcome]:
     stacks = detect_stacks(repo_root)
     if mode == "detect":
         return [StepOutcome("stacks", "PASS", ", ".join(stacks) or "none")]
+    if mode == "changed":
+        return _run_changed_suite(repo_root, stacks)
     if mode == "pre-commit":
         return _run_pre_commit_suite(repo_root, stacks)
     return _run_full_suite(repo_root, stacks)
@@ -286,7 +456,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--mode",
-        choices=("detect", "pre-commit", "ci", "full"),
+        choices=("detect", "changed", "pre-commit", "ci", "full"),
         default="full",
         help="Check mode to execute",
     )

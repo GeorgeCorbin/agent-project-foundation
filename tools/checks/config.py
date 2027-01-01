@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -125,6 +126,57 @@ def is_ignored_path(repo_root: Path, path: Path) -> bool:
     return not IGNORED_DIRS.isdisjoint(parts)
 
 
+def iter_repo_files(
+    repo_root: Path,
+    base: Path | None = None,
+    suffixes: tuple[str, ...] | None = None,
+) -> list[Path]:
+    """Walk repo files while pruning IGNORED_DIRS before descending into them."""
+    start = base if base is not None else repo_root
+    if not start.is_dir():
+        return []
+    if base is not None and is_ignored_path(repo_root, start):
+        return []
+    files: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(start):
+        dirnames[:] = [d for d in sorted(dirnames) if d not in IGNORED_DIRS]
+        cur_dir = Path(dirpath)
+        for name in sorted(filenames):
+            if suffixes is not None and not name.endswith(suffixes):
+                continue
+            files.append(cur_dir / name)
+    return sorted(files)
+
+
+def git_changed_files(repo_root: Path) -> list[str]:
+    """Return existing modified, added, renamed, copied, or untracked paths since HEAD."""
+    result = subprocess.run(
+        ["git", "status", "--porcelain=v1", "-z", "-uall"],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    if result.returncode != 0 or not result.stdout:
+        return []
+    entries = result.stdout.split("\0")
+    changed: set[str] = set()
+    idx = 0
+    while idx < len(entries):
+        entry = entries[idx]
+        idx += 1
+        if len(entry) < 4:
+            continue
+        status = entry[:2]
+        rel_path = entry[3:]
+        if "R" in status or "C" in status:
+            idx += 1
+        if rel_path and (repo_root / rel_path).is_file():
+            changed.add(rel_path)
+    return sorted(changed)
+
+
 def git_staged_files(repo_root: Path) -> list[str]:
     result = subprocess.run(
         ["git", "diff", "--cached", "-z", "--name-only", "--diff-filter=ACMR"],
@@ -152,8 +204,8 @@ def git_tracked_files(repo_root: Path) -> list[str]:
         return [entry for entry in result.stdout.split("\0") if entry]
     return [
         p.relative_to(repo_root).as_posix()
-        for p in sorted(repo_root.rglob("*"))
-        if p.is_file() and not is_ignored_path(repo_root, p)
+        for p in iter_repo_files(repo_root)
+        if p.is_file()
     ]
 
 
