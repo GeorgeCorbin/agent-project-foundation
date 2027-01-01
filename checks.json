@@ -48,6 +48,7 @@
   },
   "hooks": {
     "blockNoVerify": true,
+    "blockInteractiveCommands": true,
     "askOnChecksConfigEdit": true,
     "protectedBranches": [
       "main",

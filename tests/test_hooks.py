@@ -186,6 +186,58 @@ class SafetyGateHookTests(unittest.TestCase):
         )
         self.assertEqual(claude_out, {})
 
+    def test_denies_interactive_and_watch_commands_with_autocorrect_hints(self) -> None:
+        hanging_cases = (
+            ("npx jest --watch", "--watchAll=false"),
+            ("jest --watchAll", "--watchAll=false"),
+            ("vitest", "vitest run"),
+            ("pnpm vitest src/app.test.ts", "vitest run"),
+            ("vitest --watch", "vitest run"),
+            ("npx tsc --watch", "tsc --noEmit"),
+            ("pytest --pdb", "without `--pdb`"),
+            ("npm init", "npm init -y"),
+            ("git rebase -i HEAD~2", "non-interactive"),
+            ("git add -p", "non-interactive"),
+            ("git commit --amend", "-m"),
+            ("python3", "-c"),
+        )
+        for cmd, expected_hint in hanging_cases:
+            out = run_hook_cli(
+                safety_gate,
+                ["--client", "antigravity"],
+                {
+                    "cwd": str(self.repo),
+                    "toolCall": {"name": "run_command", "args": {"CommandLine": cmd}},
+                },
+            )
+            self.assertEqual(out["decision"], "deny", f"Expected deny for hanging cmd: {cmd}")
+            self.assertIn(expected_hint, str(out.get("reason", "")), f"Missing hint for: {cmd}")
+
+        non_interactive_safe = (
+            "CI=1 npx jest --watchAll=false",
+            "vitest run",
+            "npx vitest --run src/app.test.ts",
+            "CI=1 vitest",
+            "npx tsc --noEmit",
+            "gh run watch 12345 --exit-status",
+            "pytest -q",
+            "npm init -y",
+            "git commit -m 'feat: clean commit'",
+            "git commit -am 'fix: tracked edit'",
+            "git commit --amend --no-edit",
+            "python3 -c 'print(1)'",
+        )
+        for cmd in non_interactive_safe:
+            out = run_hook_cli(
+                safety_gate,
+                ["--client", "antigravity"],
+                {
+                    "cwd": str(self.repo),
+                    "toolCall": {"name": "run_command", "args": {"CommandLine": cmd}},
+                },
+            )
+            self.assertEqual(out["decision"], "allow", f"Expected allow for non-interactive: {cmd}")
+
     def test_blocks_protected_files_and_secret_writes(self) -> None:
         env_out = run_hook_cli(
             safety_gate,

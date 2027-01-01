@@ -57,6 +57,53 @@ NO_VERIFY_PATTERN = re.compile(
 
 FORCE_PUSH_PATTERN = re.compile(r"\bgit\s+push\b[^\n]*(?:--force(?:-with-lease)?|\s-f(?:\s|$))")
 
+INTERACTIVE_HANG_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "Jest watch mode hangs headless agents; re-run with `CI=1 npx jest --watchAll=false`",
+        re.compile(r"\bjest\b[^\n;|&]*\s(?:--watch\b|--watchAll(?!=false)\b)"),
+    ),
+    (
+        "Vitest watch mode hangs headless agents; re-run with `vitest run` (or `CI=1 vitest run`)",
+        re.compile(
+            r"\bvitest\b[^\n;|&]*\s(?:watch\b|--watch\b)"
+            r"|(?:^|[;&|]\s*)(?![^\n;|&]*\bCI=(?:1|true)\b)"
+            r"(?:(?:npx|bunx)\s+|pnpm\s+(?:exec\s+)?|yarn\s+)?vitest(?:\s|$)"
+            r"(?![^\n;|&]*(?:\brun\b|--run\b|--version\b|-v\b|--help\b|-h\b|\blist\b))"
+        ),
+    ),
+    (
+        "File-watcher mode hangs headless agents; run a single pass (e.g. `tsc --noEmit` or `cargo test`)",
+        re.compile(r"\b(?:tsc\b[^\n;|&]*\s(?:-w|--watch)\b|cargo\s+watch\b|pytest-watch\b|ptw\b)"),
+    ),
+    (
+        "Interactive Python debugger (`--pdb`/`pdb`) waits on stdin; re-run without `--pdb` and inspect tracebacks",
+        re.compile(r"\b(?:pytest\b[^\n;|&]*\s(?:--pdb|--trace)\b|python3?\s+-m\s+pdb\b)"),
+    ),
+    (
+        "Interactive `npm init`/`yarn init` blocks on stdin prompts; re-run with `-y` (e.g. `npm init -y`)",
+        re.compile(r"(?:^|[;&|]\s*)(?:npm|yarn)\s+init(?:\s*$|(?=\s*[;&|]))"),
+    ),
+    (
+        "Interactive git mode (`-i`/`-p`) opens an editor or prompt and hangs agents; pass explicit non-interactive flags",
+        re.compile(
+            r"\bgit\b[^\n;|&]*(?:\brebase\b[^\n;|&]*\s(?:-i|--interactive)\b"
+            r"|\b(?:add|checkout|reset|stash)\b[^\n;|&]*\s(?:-p|--patch|-i|--interactive)\b)"
+        ),
+    ),
+    (
+        "Bare `git commit` opens `$EDITOR` and hangs agents; pass `-m \"<type>: <summary>\"` (or `--no-edit`)",
+        re.compile(
+            r"\bgit(?:\s+(?:-[cC]\s+\S+|--[a-z-]+(?:=\S+)?|-[a-zA-Z]+))*\s+commit\b"
+            r"(?![^\n;|&]*\s(?:-[a-zA-Z]*m\b|--message(?:=|\b)|-[a-zA-Z]*F\b|--file(?:=|\b)"
+            r"|--no-edit\b|-[a-zA-Z]*C\b|--reuse-message(?:=|\b)|--help\b|-h\b|--dry-run\b))"
+        ),
+    ),
+    (
+        "Bare REPL invocation waits on stdin forever; pass `-c \"<code>\"` or a script path instead",
+        re.compile(r"^\s*(?:python3?|node|irb|ghci)\s*$"),
+    ),
+)
+
 ASK_COMMAND_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "Production deployment or package publish requires explicit approval",
@@ -107,6 +154,11 @@ def evaluate_command(command: str, config: dict[str, Any]) -> tuple[str, str]:
     for reason, pattern in DENY_COMMAND_PATTERNS:
         if pattern.search(command):
             return ("deny", f"Blocked by safety gate: {reason}.")
+
+    if hooks_cfg.get("blockInteractiveCommands", True):
+        for hint, pattern in INTERACTIVE_HANG_PATTERNS:
+            if pattern.search(command):
+                return ("deny", f"Blocked interactive/watch command: {hint}.")
 
     for reason, pattern in ASK_COMMAND_PATTERNS:
         if pattern.search(command):
