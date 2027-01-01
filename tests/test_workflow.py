@@ -139,6 +139,45 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(workflow.main(["sync", str(target)]), 0)
         self.assertEqual(workflow.main(["check", str(target)]), 0)
 
+    def test_hooks_and_git_commit_work_in_paths_with_spaces_and_subdirectories(self) -> None:
+        spaced_repo = self.tmp_root / "CSS LLC" / "My Project"
+        spaced_repo.mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", "-b", "main"], cwd=spaced_repo, check=True)
+        subprocess.run(["git", "config", "user.name", "Test"], cwd=spaced_repo, check=True)
+        subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=spaced_repo, check=True)
+
+        self.assertEqual(
+            workflow.main(["install", str(spaced_repo), "--source", str(REPO_ROOT)]), 0
+        )
+        subprocess.run(["bash", "scripts/install-hooks.sh"], cwd=spaced_repo, check=True)
+
+        # Run Codex hook command from a nested subdirectory inside a spaced repo path
+        nested = spaced_repo / "packages/app/src"
+        nested.mkdir(parents=True)
+        codex_hooks = json.loads((spaced_repo / ".codex/hooks.json").read_text(encoding="utf-8"))
+        cmd_str = codex_hooks["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+        deny_proc = subprocess.run(
+            cmd_str,
+            cwd=nested,
+            shell=True,
+            input=json.dumps({"tool_name": "Bash", "tool_input": {"command": "git reset --hard"}}),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(deny_proc.returncode, 2)
+
+        # Real git commit inside spaced path runs pre-commit + commit-msg hooks cleanly
+        subprocess.run(["git", "add", "-A"], cwd=spaced_repo, check=True)
+        commit_proc = subprocess.run(
+            ["git", "commit", "-m", "feat: initialize spaced path project"],
+            cwd=spaced_repo,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(commit_proc.returncode, 0, commit_proc.stderr)
+
     def test_initialized_downstream_project_with_pruned_packs_and_active_tasks_passes_all_tests(
         self,
     ) -> None:
@@ -146,7 +185,7 @@ class WorkflowTests(unittest.TestCase):
         active tasks + custom checks.json, the entire test suite still passes with zero skips."""
         downstream = self.tmp_root / "downstream-app"
         downstream.mkdir()
-        for item in ("tools", "tests", ".claude", ".agents"):
+        for item in ("tools", "tests", "scripts", ".githooks", ".claude", ".agents"):
             src = REPO_ROOT / item
             if src.is_dir():
                 shutil.copytree(src, downstream / item, ignore=shutil.ignore_patterns("__pycache__"))

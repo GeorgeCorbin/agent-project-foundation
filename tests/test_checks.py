@@ -248,12 +248,40 @@ class RunnerAndCoverageTests(unittest.TestCase):
                 res_rs = coverage_gate.run_rust_coverage(root, 80.0, True)
                 self.assertTrue(res_rs.passed)
 
-    def test_check_python_syntax_catches_syntax_error(self) -> None:
+    def test_check_python_syntax_catches_syntax_error_and_skips_node_modules(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
+            # Legacy Python 2 syntax inside node_modules/ must be ignored
+            nm_py = root / "node_modules/node-gyp/legacy_py2.py"
+            nm_py.parent.mkdir(parents=True)
+            nm_py.write_text("print 'python 2 syntax'\n", encoding="utf-8")
+            (root / "good.py").write_text("X = 1\n", encoding="utf-8")
+            self.assertEqual(runner.check_python_syntax(root).status, "PASS")
+
             (root / "bad.py").write_text("def broken(:\n  pass\n", encoding="utf-8")
             outcome = runner.check_python_syntax(root)
             self.assertEqual(outcome.status, "FAIL")
+
+    def test_typescript_tests_dir_without_python_tests_does_not_fail_python_coverage(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "tools").mkdir()
+            (root / "tools/helper.py").write_text("def f(x):\n    return x + 1\n", encoding="utf-8")
+            (root / "tests").mkdir()
+            (root / "tests/home.test.ts").write_text("test('ok', () => {});\n", encoding="utf-8")
+            (root / "checks.json").write_text("{}", encoding="utf-8")
+            self.assertEqual(coverage_gate.main(["--repo", str(root), "--stack", "python"]), 0)
+
+    def test_git_z_scans_non_ascii_and_spaced_filenames(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            init_git_repo(root)
+            (root / "checks.json").write_text("{}", encoding="utf-8")
+            tricky = root / "café notes.py"
+            token = "ghp_" + "aBcDeFgHiJkLmNoPqRsTuVwXyZ9847261950"
+            tricky.write_text(f"TOKEN = '{token}'\n", encoding="utf-8")
+            subprocess.run(["git", "add", "café notes.py"], cwd=root, check=True)
+            self.assertEqual(secrets.main(["--staged", "--repo", str(root)]), 1)
 
 
 if __name__ == "__main__":

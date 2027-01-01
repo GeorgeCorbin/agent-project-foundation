@@ -8,7 +8,7 @@
           {
             "name": "safety-gate",
             "type": "command",
-            "command": "python3 tools/hooks/safety_gate.py --client gemini",
+            "command": "python3 \"$(git rev-parse --show-toplevel 2>/dev/null || pwd)/tools/hooks/safety_gate.py\" --client gemini",
             "timeout": 10000
           }
         ]
@@ -21,7 +21,7 @@
           {
             "name": "post-edit-check",
             "type": "command",
-            "command": "python3 tools/hooks/post_edit_check.py --client gemini",
+            "command": "python3 \"$(git rev-parse --show-toplevel 2>/dev/null || pwd)/tools/hooks/post_edit_check.py\" --client gemini",
             "timeout": 10000
           }
         ]
@@ -33,7 +33,7 @@
           {
             "name": "session-context",
             "type": "command",
-            "command": "python3 tools/hooks/session_context.py --client gemini",
+            "command": "python3 \"$(git rev-parse --show-toplevel 2>/dev/null || pwd)/tools/hooks/session_context.py\" --client gemini",
             "timeout": 10000
           }
         ]

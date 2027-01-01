@@ -10,6 +10,7 @@ def _pretty(obj: object) -> str:
 
 def derive_hook_configs() -> dict[str, str]:
     """Return all client hook config files pointing at the shared tools/hooks/ engine."""
+    root_expr = '$(git rev-parse --show-toplevel 2>/dev/null || pwd)'
     antigravity = {
         "safety-gate": {
             "PreToolUse": [
@@ -118,7 +119,7 @@ def derive_hook_configs() -> dict[str, str]:
                     "hooks": [
                         {
                             "type": "command",
-                            "command": "python3 tools/hooks/safety_gate.py --client codex",
+                            "command": f'python3 "{root_expr}/tools/hooks/safety_gate.py" --client codex',
                             "timeout": 10,
                         }
                     ],
@@ -130,7 +131,7 @@ def derive_hook_configs() -> dict[str, str]:
                     "hooks": [
                         {
                             "type": "command",
-                            "command": "python3 tools/hooks/post_edit_check.py --client codex",
+                            "command": f'python3 "{root_expr}/tools/hooks/post_edit_check.py" --client codex',
                             "timeout": 10,
                         }
                     ],
@@ -149,7 +150,7 @@ def derive_hook_configs() -> dict[str, str]:
                         {
                             "name": "safety-gate",
                             "type": "command",
-                            "command": "python3 tools/hooks/safety_gate.py --client gemini",
+                            "command": f'python3 "{root_expr}/tools/hooks/safety_gate.py" --client gemini',
                             "timeout": 10000,
                         }
                     ],
@@ -162,7 +163,7 @@ def derive_hook_configs() -> dict[str, str]:
                         {
                             "name": "post-edit-check",
                             "type": "command",
-                            "command": "python3 tools/hooks/post_edit_check.py --client gemini",
+                            "command": f'python3 "{root_expr}/tools/hooks/post_edit_check.py" --client gemini',
                             "timeout": 10000,
                         }
                     ],
@@ -174,7 +175,7 @@ def derive_hook_configs() -> dict[str, str]:
                         {
                             "name": "session-context",
                             "type": "command",
-                            "command": "python3 tools/hooks/session_context.py --client gemini",
+                            "command": f'python3 "{root_expr}/tools/hooks/session_context.py" --client gemini',
                             "timeout": 10000,
                         }
                     ]
@@ -188,18 +189,18 @@ def derive_hook_configs() -> dict[str, str]:
         "hooks": {
             "beforeShellExecution": [
                 {
-                    "command": "python3 tools/hooks/safety_gate.py --client cursor",
+                    "command": f'python3 "{root_expr}/tools/hooks/safety_gate.py" --client cursor',
                     "failClosed": True,
                 }
             ],
             "afterFileEdit": [
                 {
-                    "command": "python3 tools/hooks/post_edit_check.py --client cursor",
+                    "command": f'python3 "{root_expr}/tools/hooks/post_edit_check.py" --client cursor',
                 }
             ],
             "stop": [
                 {
-                    "command": "python3 tools/hooks/stop_gate.py --client cursor",
+                    "command": f'python3 "{root_expr}/tools/hooks/stop_gate.py" --client cursor',
                 }
             ],
         },

@@ -3,7 +3,32 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import shutil
 from typing import Any
+
+IGNORED_DIRS = frozenset(
+    {
+        ".git",
+        "__pycache__",
+        ".venv",
+        "venv",
+        "env",
+        "node_modules",
+        "dist",
+        "build",
+        "target",
+        ".next",
+        ".nuxt",
+        ".expo",
+        ".turbo",
+        "Pods",
+        "DerivedData",
+        "coverage",
+        ".pytest_cache",
+        ".mypy_cache",
+        ".ruff_cache",
+    }
+)
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "fileSize": {
@@ -23,7 +48,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "coverage": {
         "minLinePercent": 80,
         "enforce": True,
-        "pythonSourceDirs": ["tools"],
+        "pythonSourceDirs": "auto",
     },
     "secrets": {
         "enabled": True,
@@ -89,3 +114,24 @@ def load_config(repo_root: Path | None = None) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise ValueError("checks.json must contain a JSON object")
     return deep_merge(DEFAULT_CONFIG, raw)
+
+
+def is_ignored_path(repo_root: Path, path: Path) -> bool:
+    try:
+        parts = path.relative_to(repo_root).parts
+    except ValueError:
+        parts = path.parts
+    return bool(set(parts) & IGNORED_DIRS)
+
+
+def detect_node_pm(repo_root: Path) -> str | None:
+    candidates = (
+        ("pnpm-lock.yaml", "pnpm"),
+        ("yarn.lock", "yarn"),
+        ("bun.lockb", "bun"),
+        ("bun.lock", "bun"),
+    )
+    for lockfile, binary in candidates:
+        if (repo_root / lockfile).is_file() and shutil.which(binary):
+            return binary
+    return "npm" if shutil.which("npm") else None

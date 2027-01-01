@@ -16,7 +16,7 @@ import tempfile
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from tools.checks.config import find_repo_root, load_config
+from tools.checks.config import detect_node_pm, find_repo_root, is_ignored_path, load_config
 
 
 @dataclass(frozen=True)
@@ -84,6 +84,19 @@ def collect_executable_lines(py_file: Path) -> set[int]:
     return lines
 
 
+def resolve_python_source_dirs(repo_root: Path, configured: list[str] | str) -> list[str]:
+    if isinstance(configured, list):
+        return [str(d) for d in configured]
+    dirs: list[str] = []
+    for candidate in ("src", "app"):
+        base = repo_root / candidate
+        if base.is_dir() and any(base.rglob("*.py")):
+            dirs.append(candidate)
+    if (repo_root / "tests/test_workflow.py").is_file() and (repo_root / "tools").is_dir():
+        dirs.append("tools")
+    return dirs
+
+
 def discover_python_sources(repo_root: Path, source_dirs: list[str]) -> list[Path]:
     files: list[Path] = []
     for rel in source_dirs:
@@ -91,37 +104,49 @@ def discover_python_sources(repo_root: Path, source_dirs: list[str]) -> list[Pat
         if not base.is_dir():
             continue
         for py in sorted(base.rglob("*.py")):
-            if "__pycache__" in py.parts or py.name.startswith("test_"):
+            if is_ignored_path(repo_root, py) or py.name.startswith("test_") or py.name.endswith("_test.py"):
                 continue
             files.append(py.resolve())
     return files
 
 
+def has_python_tests(tests_dir: Path) -> bool:
+    if not tests_dir.is_dir():
+        return False
+    return any(
+        p.name.startswith("test") or p.name.endswith("_test.py")
+        for p in tests_dir.rglob("*.py")
+        if "__pycache__" not in p.parts
+    )
+
+
 def run_traced_unittest_worker(repo_root: Path, tests_dir: Path) -> tuple[bool, str, dict[Path, set[int]]]:
-    """Run unittest in a fresh Python process with stdlib trace enabled before any project imports."""
+    """Run pytest (if installed) or unittest in a fresh process with stdlib trace enabled."""
     with tempfile.NamedTemporaryFile(suffix=".json", delete=False) as tmp:
         report_path = Path(tmp.name)
     worker_code = (
-        "import json, pathlib, sys, trace, unittest\n"
+        "import importlib.util, json, pathlib, sys, trace, unittest\n"
         "repo, tests_dir, out_file = sys.argv[1], sys.argv[2], sys.argv[3]\n"
         "sys.path.insert(0, repo)\n"
+        "has_pytest = importlib.util.find_spec('pytest') is not None\n"
         "def _run():\n"
+        "    if has_pytest:\n"
+        "        import pytest\n"
+        "        rc = int(pytest.main(['-q', tests_dir]))\n"
+        "        return {'ok': rc == 0, 'failures': 0 if rc == 0 else 1, 'errors': 0}\n"
         "    top = repo if (pathlib.Path(tests_dir) / '__init__.py').is_file() else tests_dir\n"
         "    suite = unittest.TestLoader().discover(tests_dir, top_level_dir=top)\n"
-        "    return unittest.TextTestRunner(verbosity=1).run(suite)\n"
+        "    res = unittest.TextTestRunner(verbosity=1).run(suite)\n"
+        "    return {'ok': res.wasSuccessful(), 'failures': len(res.failures), 'errors': len(res.errors)}\n"
         "tracer = trace.Trace(count=True, trace=False)\n"
-        "res = tracer.runfunc(_run)\n"
+        "outcome = tracer.runfunc(_run)\n"
         "hits = {}\n"
         "for (fname, lineno), count in tracer.results().counts.items():\n"
         "    if count > 0:\n"
         "        resolved = str(pathlib.Path(fname).resolve())\n"
         "        hits.setdefault(resolved, []).append(lineno)\n"
-        "pathlib.Path(out_file).write_text(json.dumps({\n"
-        "    'ok': res.wasSuccessful(),\n"
-        "    'failures': len(res.failures),\n"
-        "    'errors': len(res.errors),\n"
-        "    'hits': hits,\n"
-        "}), encoding='utf-8')\n"
+        "outcome['hits'] = hits\n"
+        "pathlib.Path(out_file).write_text(json.dumps(outcome), encoding='utf-8')\n"
     )
     try:
         proc = subprocess.run(
@@ -148,8 +173,8 @@ def run_python_stdlib_coverage(
     repo_root: Path, threshold: float, enforce: bool, source_dirs: list[str]
 ) -> CoverageResult:
     tests_dir = repo_root / "tests"
-    if not tests_dir.is_dir():
-        return CoverageResult("python", True, None, threshold, "No tests/ directory found.")
+    if not has_python_tests(tests_dir):
+        return CoverageResult("python", True, None, threshold, "No Python tests in tests/.")
 
     ok_tests, err_msg, executed_by_file = run_traced_unittest_worker(repo_root, tests_dir)
     if not ok_tests:
@@ -192,11 +217,9 @@ def run_node_coverage(repo_root: Path, threshold: float, enforce: bool) -> Cover
         return CoverageResult(
             "node", True, None, threshold, "Skipped Node tests (node_modules not installed)."
         )
-    pm = "pnpm" if (repo_root / "pnpm-lock.yaml").is_file() and shutil.which("pnpm") else (
-        "yarn" if (repo_root / "yarn.lock").is_file() and shutil.which("yarn") else "npm"
-    )
-    if not shutil.which(pm):
-        return CoverageResult("node", True, None, threshold, f"Skipped Node tests ({pm} not found).")
+    pm = detect_node_pm(repo_root)
+    if not pm:
+        return CoverageResult("node", True, None, threshold, "Skipped Node tests (package manager not found).")
     script_name = "test:coverage" if "test:coverage" in scripts else ("test" if "test" in scripts else None)
     if not script_name:
         return CoverageResult("node", True, None, threshold, "No test script defined in package.json.")
@@ -271,7 +294,7 @@ def run_coverage_gate(repo_root: Path, stacks: list[str] | None = None) -> list[
     cfg = load_config(repo_root).get("coverage", {})
     threshold = float(cfg.get("minLinePercent", 80))
     enforce = bool(cfg.get("enforce", True))
-    py_dirs = list(cfg.get("pythonSourceDirs", ["tools"]))
+    py_dirs = resolve_python_source_dirs(repo_root, cfg.get("pythonSourceDirs", "auto"))
 
     selected = stacks or []
     if not selected:

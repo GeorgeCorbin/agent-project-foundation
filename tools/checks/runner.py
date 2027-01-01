@@ -15,7 +15,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from tools import workflow
-from tools.checks.config import find_repo_root, load_config
+from tools.checks.config import detect_node_pm, find_repo_root, is_ignored_path, load_config
 from tools.checks.coverage_gate import run_coverage_gate
 from tools.checks.file_size import main as file_size_main
 from tools.checks.secrets import main as secrets_main
@@ -60,7 +60,7 @@ def check_python_syntax(repo_root: Path) -> StepOutcome:
     py_files = [
         p
         for p in sorted(repo_root.rglob("*.py"))
-        if ".git" not in p.parts and "__pycache__" not in p.parts and ".venv" not in p.parts
+        if not is_ignored_path(repo_root, p)
     ]
     errors: list[str] = []
     for py in py_files:
@@ -93,9 +93,10 @@ def run_stack_linters(repo_root: Path, stacks: list[str]) -> list[StepOutcome]:
         if not (repo_root / "node_modules").is_dir():
             outcomes.append(StepOutcome("node:checks", "SKIP", "node_modules not installed"))
         else:
+            pm = detect_node_pm(repo_root)
             for script in ("lint", "typecheck", "format:check"):
-                if script in scripts and shutil.which("npm"):
-                    ok, out = run_cmd(["npm", "run", script], repo_root)
+                if script in scripts and pm:
+                    ok, out = run_cmd([pm, "run", script], repo_root)
                     outcomes.append(StepOutcome(f"node:{script}", "PASS" if ok else "FAIL", out[:240]))
 
     if "go" in stacks:

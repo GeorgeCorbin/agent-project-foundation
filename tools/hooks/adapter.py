@@ -137,7 +137,10 @@ def read_stdin_payload() -> dict[str, Any]:
     raw = sys.stdin.read().strip()
     if not raw:
         return {}
-    data = json.loads(raw)
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        return {}
     return data if isinstance(data, dict) else {}
 
 

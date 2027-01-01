@@ -12,7 +12,7 @@ import sys
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from tools.checks.config import find_repo_root, load_config
+from tools.checks.config import find_repo_root, is_ignored_path, load_config
 
 SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("Private Key", re.compile(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----")),
@@ -93,7 +93,7 @@ def scan_text(text: str, path_label: str = "<input>") -> list[SecretFinding]:
 
 def git_staged_files(repo_root: Path) -> list[str]:
     result = subprocess.run(
-        ["git", "diff", "--cached", "--name-only", "--diff-filter=ACMR"],
+        ["git", "diff", "--cached", "-z", "--name-only", "--diff-filter=ACMR"],
         cwd=repo_root,
         capture_output=True,
         text=True,
@@ -101,23 +101,23 @@ def git_staged_files(repo_root: Path) -> list[str]:
     )
     if result.returncode != 0:
         return []
-    return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+    return [entry for entry in result.stdout.split("\0") if entry]
 
 
 def git_tracked_files(repo_root: Path) -> list[str]:
     result = subprocess.run(
-        ["git", "ls-files"],
+        ["git", "ls-files", "-z"],
         cwd=repo_root,
         capture_output=True,
         text=True,
         check=False,
     )
-    if result.returncode == 0 and result.stdout.strip():
-        return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+    if result.returncode == 0 and result.stdout:
+        return [entry for entry in result.stdout.split("\0") if entry]
     return [
         p.relative_to(repo_root).as_posix()
         for p in sorted(repo_root.rglob("*"))
-        if p.is_file() and ".git" not in p.parts and "__pycache__" not in p.parts
+        if p.is_file() and not is_ignored_path(repo_root, p)
     ]
 
 

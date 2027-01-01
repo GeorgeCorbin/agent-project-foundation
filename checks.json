@@ -16,9 +16,7 @@
   "coverage": {
     "minLinePercent": 80,
     "enforce": true,
-    "pythonSourceDirs": [
-      "tools"
-    ]
+    "pythonSourceDirs": "auto"
   },
   "secrets": {
     "enabled": true,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 from pathlib import Path
 import re
 import sys
@@ -26,7 +27,12 @@ from tools.hooks.adapter import (
 DENY_COMMAND_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "Destructive recursive deletion of root, home, or workspace root",
-        re.compile(r"\brm\s+-[a-zA-Z]*r[a-zA-Z]*f[a-zA-Z]*\s+(?:/\s*$|/\*|~|\.\s*$)"),
+        re.compile(
+            r"\brm\b(?=[^\n;|&]*(?:\s-(?:[a-zA-Z]*r[a-zA-Z]*f|[a-zA-Z]*f[a-zA-Z]*r)[a-zA-Z]*"
+            r"|\s(?:-[a-zA-Z]*r[a-zA-Z]*|--recursive)\b[^\n;|&]*\s(?:-[a-zA-Z]*f[a-zA-Z]*|--force)\b"
+            r"|\s(?:-[a-zA-Z]*f[a-zA-Z]*|--force)\b[^\n;|&]*\s(?:-[a-zA-Z]*r[a-zA-Z]*|--recursive)\b))"
+            r"[^\n;|&]*\s(?:/|/\*|~|~/|\$HOME|\.)(?=\s|$|[;|&])"
+        ),
     ),
     (
         "Hard reset discards uncommitted work",
@@ -47,7 +53,7 @@ DENY_COMMAND_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 NO_VERIFY_PATTERN = re.compile(
-    r"\bgit\s+(?:commit|push)\b[^\n]*(?:--no-verify|\s-n(?:\s|$))"
+    r"\bgit\b(?:[^\n]*(?:commit|push)\b[^\n]*(?:--no-verify|\s-n(?:\s|$))|[^\n]*\bcore\.hooksPath\s*=)"
 )
 
 FORCE_PUSH_PATTERN = re.compile(r"\bgit\s+push\b[^\n]*(?:--force(?:-with-lease)?|\s-f(?:\s|$))")
@@ -123,10 +129,12 @@ def evaluate_file_write(
             f"Blocked: writing to protected file '{base}' is not allowed without manual edit.",
         )
 
-    if base == "checks.json" and hooks_cfg.get("askOnChecksConfigEdit", True):
+    if (
+        base == "checks.json" or "/.githooks/" in f"/{norm}"
+    ) and hooks_cfg.get("askOnChecksConfigEdit", True):
         return (
             "ask",
-            "Approval required: editing checks.json can alter coverage or safety thresholds.",
+            f"Approval required: editing '{base}' can alter repository quality or hook enforcement.",
         )
 
     allowlist = list(config.get("secrets", {}).get("allowlistPaths", []))
@@ -171,8 +179,6 @@ def main(argv: list[str] | None = None) -> int:
     repo_root = find_repo_root(resolve_repo_hint(event.cwd))
     decision, reason, resolved_client = evaluate_payload(payload, args.client, repo_root)
     output, code, err_msg = format_pre_tool_response(decision, reason, resolved_client)
-    import json
-
     print(json.dumps(output))
     if err_msg:
         print(err_msg, file=sys.stderr)
