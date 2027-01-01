@@ -34,13 +34,12 @@ def evaluate_stop(payload: dict[str, Any], requested_client: str, repo_root: Pat
 
     counts = summarize_tasks(repo_root)
     if counts["in_progress"] > 0 or counts["in_review"] > 0:
-        return (
-            True,
+        msg = (
             f".claude/tasks.md still has {counts['in_progress']} in-progress ([~]) and "
             f"{counts['in_review']} in-review ([?]) task(s). Finish or hand them off "
-            "explicitly and update .claude/tasks.md before finishing.",
-            event.client,
+            "explicitly and update .claude/tasks.md before finishing."
         )
+        return True, msg, event.client
     return False, "", event.client
 
 

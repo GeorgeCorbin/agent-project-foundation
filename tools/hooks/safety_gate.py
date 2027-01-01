@@ -144,11 +144,11 @@ def evaluate_file_write(
         findings = scan_text(content, norm)
         if findings:
             kinds = ", ".join(sorted({f.kind for f in findings}))
-            return (
-                "deny",
+            msg = (
                 f"Blocked: possible secret detected ({kinds}) in write to '{base}'. "
-                "Use environment variables instead of hardcoded credentials.",
+                "Use environment variables instead of hardcoded credentials."
             )
+            return ("deny", msg)
     return ("allow", "")
 
 

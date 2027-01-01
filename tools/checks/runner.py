@@ -52,6 +52,8 @@ def detect_stacks(repo_root: Path) -> list[str]:
 def run_cmd(cmd: list[str], cwd: Path) -> tuple[bool, str]:
     proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=False)
     output = (proc.stdout + "\n" + proc.stderr).strip()
+    if proc.returncode != 0 and output:
+        print(output)
     return proc.returncode == 0, output
 
 

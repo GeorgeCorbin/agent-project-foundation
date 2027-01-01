@@ -49,10 +49,13 @@ def hooks_installed(repo_root: Path) -> bool:
 def build_summary(repo_root: Path) -> str:
     counts = summarize_tasks(repo_root)
     active = counts["todo"] + counts["in_progress"] + counts["in_review"] + counts["blocked"]
+    status_line = (
+        f"tasks open={active} (in_progress={counts['in_progress']}, "
+        f"in_review={counts['in_review']}, blocked={counts['blocked']})."
+    )
     parts = [
         f"Workflow active ({repo_root.name}):",
-        f"tasks open={active} (in_progress={counts['in_progress']}, "
-        f"in_review={counts['in_review']}, blocked={counts['blocked']}).",
+        status_line,
         "Read .claude/decisions.md and .claude/tasks.md before starting.",
     ]
     if (repo_root / ".git").exists() and not hooks_installed(repo_root):

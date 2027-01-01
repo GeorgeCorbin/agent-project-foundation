@@ -34,13 +34,13 @@ def validate_commit_message(message: str, repo_root: Path | None = None) -> tupl
     types_regex = "|".join(re.escape(t) for t in allowed)
     pattern = re.compile(rf"^({types_regex})(\([a-zA-Z0-9_./-]+\))?(!)?:\s+\S.+$")
     if not pattern.match(subject):
-        return (
-            False,
+        msg = (
             f"Invalid commit subject: '{subject}'.\n"
-            f"Expected Conventional Commit format: <type>[optional (scope)]: <description>\n"
+            "Expected Conventional Commit format: <type>[optional (scope)]: <description>\n"
             f"Allowed types: {', '.join(allowed)}\n"
-            f"Example: feat(auth): add token refresh retry",
+            "Example: feat(auth): add token refresh retry"
         )
+        return False, msg
     if len(subject) > 100:
         return False, f"Commit subject too long ({len(subject)} > 100 chars)."
     return True, "Valid Conventional Commit."
