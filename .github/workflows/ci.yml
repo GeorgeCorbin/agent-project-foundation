@@ -27,6 +27,9 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Install Ruff linter
+        run: python3 -m pip install --quiet ruff
+
       - name: Detect project stacks
         id: stacks
         run: |
@@ -41,9 +44,20 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Install Node dependencies
+      - name: Install Node dependencies (lockfile-aware)
         if: steps.stacks.outputs.has_node == 'true'
-        run: npm ci
+        run: |
+          if [ -f pnpm-lock.yaml ]; then
+            corepack enable && pnpm install --frozen-lockfile
+          elif [ -f yarn.lock ]; then
+            corepack enable && (yarn install --immutable || yarn install --frozen-lockfile)
+          elif [ -f bun.lockb ] || [ -f bun.lock ]; then
+            npx --yes bun install --frozen-lockfile
+          elif [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
 
       - name: Set up Go (when go.mod exists)
         if: steps.stacks.outputs.has_go == 'true'

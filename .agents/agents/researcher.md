@@ -1,7 +1,7 @@
 ---
 name: "researcher"
 description: "Investigates the codebase, configs, or long logs in read-only mode and returns a concise, evidence-backed answer. Use when context spans many files or verbose output."
-tools: ["read_file", "send_message"]
+tools: ["read_file", "list_dir", "find_by_name", "grep_search", "send_message"]
 subagent: true
 mainAgent: false
 model: "flash"

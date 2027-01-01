@@ -10,11 +10,11 @@ import sys
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from tools.checks.config import find_repo_root, load_config
-from tools.hooks.post_edit_check import inspect_edited_file
-from tools.hooks.safety_gate import evaluate_command, evaluate_file_write
-from tools.hooks.session_context import build_summary
-from tools.hooks.stop_gate import evaluate_stop
+from tools.checks.config import find_repo_root, load_config  # noqa: E402
+from tools.hooks.post_edit_check import inspect_edited_file  # noqa: E402
+from tools.hooks.safety_gate import evaluate_command, evaluate_file_write  # noqa: E402
+from tools.hooks.session_context import build_summary  # noqa: E402
+from tools.hooks.stop_gate import evaluate_stop  # noqa: E402
 
 
 def main(argv: list[str] | None = None) -> int:

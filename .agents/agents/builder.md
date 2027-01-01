@@ -1,7 +1,7 @@
 ---
 name: "builder"
 description: "Writes and edits code and tests to complete one well-defined task. Use for any implementation work that touches more than a couple of lines."
-tools: ["read_file", "send_message", "edit_file", "write_file", "run_command"]
+tools: ["read_file", "list_dir", "find_by_name", "grep_search", "send_message", "edit_file", "write_file", "run_command"]
 subagent: true
 mainAgent: false
 model: "pro"

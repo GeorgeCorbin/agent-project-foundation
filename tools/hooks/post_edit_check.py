@@ -11,9 +11,9 @@ import sys
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from tools.checks.config import find_repo_root
-from tools.checks.file_size import check_file
-from tools.hooks.adapter import (
+from tools.checks.config import find_repo_root  # noqa: E402
+from tools.checks.file_size import check_file  # noqa: E402
+from tools.hooks.adapter import (  # noqa: E402
     SUPPORTED_CLIENTS,
     format_post_edit_response,
     normalize_payload,
@@ -70,6 +70,9 @@ def main(argv: list[str] | None = None) -> int:
 
     payload = read_stdin_payload()
     event = normalize_payload(payload, args.client)
+    if event.tool_error:
+        print(json.dumps({}))
+        return 0
     repo_root = find_repo_root(resolve_repo_hint(event.cwd))
     warnings = inspect_edited_file(repo_root, event.file_path)
     output, code, err_msg = format_post_edit_response(warnings, event.client)

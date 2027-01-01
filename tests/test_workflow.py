@@ -31,6 +31,9 @@ class WorkflowTests(unittest.TestCase):
         builder_ag = derived[".agents/agents/builder.md"]
         self.assertNotIn("run_command", researcher_ag)
         self.assertNotIn("write_file", researcher_ag)
+        self.assertIn("grep_search", researcher_ag)
+        self.assertIn("find_by_name", researcher_ag)
+        self.assertIn("list_dir", researcher_ag)
         self.assertIn('model: "flash"', researcher_ag)
         self.assertIn("write_file", builder_ag)
         self.assertIn('model: "pro"', builder_ag)
@@ -138,6 +141,55 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(workflow.main(["check", str(target)]), 1)
         self.assertEqual(workflow.main(["sync", str(target)]), 0)
         self.assertEqual(workflow.main(["check", str(target)]), 0)
+
+    def test_shared_settings_preserve_user_permissions_and_codex_options(self) -> None:
+        target = self.tmp_root / "existing-configured-repo"
+        target.mkdir()
+        (target / ".claude").mkdir()
+        (target / ".claude/settings.json").write_text(
+            json.dumps(
+                {
+                    "permissions": {"allow": ["Bash(npm test)"]},
+                    "hooks": {
+                        "PostToolUse": [
+                            {
+                                "matcher": "Write",
+                                "hooks": [{"type": "command", "command": "echo custom"}],
+                            }
+                        ]
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        (target / ".codex").mkdir()
+        (target / ".codex/config.toml").write_text(
+            'model = "o3"\n\n[mcp_servers.docs]\nurl = "https://example.com"\n',
+            encoding="utf-8",
+        )
+
+        # Install merges hooks & max_threads without clobbering or conflicting
+        self.assertEqual(workflow.main(["install", str(target), "--source", str(self.source)]), 0)
+        self.assertEqual(workflow.main(["check", str(target)]), 0)
+
+        # Adding more user settings later still passes check and survives sync
+        gem_cfg = json.loads((target / ".gemini/settings.json").read_text(encoding="utf-8"))
+        gem_cfg["mcpServers"] = {"local": {"command": "node"}}
+        (target / ".gemini/settings.json").write_text(
+            json.dumps(gem_cfg, indent=2) + "\n", encoding="utf-8"
+        )
+        self.assertEqual(workflow.main(["check", str(target)]), 0)
+        self.assertEqual(workflow.main(["sync", str(target)]), 0)
+
+        claude_after = json.loads((target / ".claude/settings.json").read_text(encoding="utf-8"))
+        self.assertEqual(claude_after["permissions"]["allow"], ["Bash(npm test)"])
+        self.assertEqual(len(claude_after["hooks"]["PostToolUse"]), 2)
+        codex_after = (target / ".codex/config.toml").read_text(encoding="utf-8")
+        self.assertIn('model = "o3"', codex_after)
+        self.assertIn("max_threads = 3", codex_after)
+        self.assertIn("[mcp_servers.docs]", codex_after)
+        gem_after = json.loads((target / ".gemini/settings.json").read_text(encoding="utf-8"))
+        self.assertIn("local", gem_after["mcpServers"])
 
     def test_hooks_and_git_commit_work_in_paths_with_spaces_and_subdirectories(self) -> None:
         spaced_repo = self.tmp_root / "CSS LLC" / "My Project"

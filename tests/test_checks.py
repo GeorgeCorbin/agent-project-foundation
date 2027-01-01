@@ -283,6 +283,36 @@ class RunnerAndCoverageTests(unittest.TestCase):
             subprocess.run(["git", "add", "café notes.py"], cwd=root, check=True)
             self.assertEqual(secrets.main(["--staged", "--repo", str(root)]), 1)
 
+    def test_foundation_python_files_comply_with_ruff_e401_e402_import_rules(self) -> None:
+        import ast
+
+        repo = Path(__file__).resolve().parents[1]
+        for folder in ("tools", "tests"):
+            base = repo / folder
+            if not base.is_dir():
+                continue
+            for py in sorted(base.rglob("*.py")):
+                if "__pycache__" in py.parts:
+                    continue
+                src = py.read_text(encoding="utf-8")
+                lines = src.splitlines()
+                tree = ast.parse(src, filename=str(py))
+                seen_non_import = False
+                for stmt in tree.body:
+                    if (
+                        isinstance(stmt, ast.Expr)
+                        and isinstance(stmt.value, ast.Constant)
+                        and isinstance(stmt.value.value, str)
+                    ):
+                        continue
+                    if isinstance(stmt, (ast.Import, ast.ImportFrom)):
+                        if isinstance(stmt, ast.Import) and len(stmt.names) > 1:
+                            self.fail(f"E401 multiple imports on one line: {py}:{stmt.lineno}")
+                        if seen_non_import and "noqa: E402" not in lines[stmt.lineno - 1]:
+                            self.fail(f"E402 unannotated late import: {py}:{stmt.lineno}")
+                    else:
+                        seen_non_import = True
+
 
 if __name__ == "__main__":
     unittest.main()

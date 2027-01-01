@@ -1,7 +1,7 @@
 ---
 name: "reviewer"
 description: "Independently reviews finished code for bugs, missed requirements, security issues, overengineering, and test quality. Use after the builder finishes any task, before it is marked done."
-tools: ["read_file", "send_message", "run_command"]
+tools: ["read_file", "list_dir", "find_by_name", "grep_search", "send_message", "run_command"]
 subagent: true
 mainAgent: false
 model: "pro"

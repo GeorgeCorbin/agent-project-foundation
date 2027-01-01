@@ -12,9 +12,9 @@ from typing import Any
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from tools.checks.config import find_repo_root, load_config
-from tools.checks.secrets import scan_text
-from tools.hooks.adapter import (
+from tools.checks.config import find_repo_root, load_config  # noqa: E402
+from tools.checks.secrets import scan_text  # noqa: E402
+from tools.hooks.adapter import (  # noqa: E402
     SHELL_TOOLS,
     SUPPORTED_CLIENTS,
     WRITE_TOOLS,

@@ -14,11 +14,11 @@ import sys
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from tools import workflow
-from tools.checks.config import detect_node_pm, find_repo_root, is_ignored_path, load_config
-from tools.checks.coverage_gate import run_coverage_gate
-from tools.checks.file_size import main as file_size_main
-from tools.checks.secrets import main as secrets_main
+from tools import workflow  # noqa: E402
+from tools.checks.config import detect_node_pm, find_repo_root, is_ignored_path, load_config  # noqa: E402
+from tools.checks.coverage_gate import run_coverage_gate  # noqa: E402
+from tools.checks.file_size import main as file_size_main  # noqa: E402
+from tools.checks.secrets import main as secrets_main  # noqa: E402
 
 
 @dataclass(frozen=True)

@@ -12,8 +12,13 @@ import sys
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from tools.hook_configs import derive_hook_configs
-from tools.packs import (
+from tools.hook_configs import (  # noqa: E402
+    SHARED_SETTINGS_FILES,
+    derive_hook_configs,
+    merge_shared_setting,
+    shared_setting_satisfied,
+)
+from tools.packs import (  # noqa: E402
     KNOWN_PACK_SKILLS,
     collect_pack_files,
     detect_mobile_signals,
@@ -259,7 +264,7 @@ def derive(root: Path) -> dict[str, str]:
         can_write = role == "builder"
         can_run = role != "researcher"
         gem_tools = ["list_directory", "read_file", "glob", "grep_search"]
-        ag_tools = ["read_file", "send_message"]
+        ag_tools = ["read_file", "list_dir", "find_by_name", "grep_search", "send_message"]
         copilot_tools = ["read", "search"]
         if can_write:
             gem_tools += ["write_file", "replace"]
@@ -351,8 +356,14 @@ def cmd_sync(target: Path) -> int:
     updated = 0
     for rel, content in sorted(files.items()):
         dest = safe_path(target, rel)
-        if not dest.exists() or dest.read_text(encoding="utf-8") != content:
-            write_text_file(dest, content, executable=is_executable_rel(rel))
+        existing = dest.read_text(encoding="utf-8") if dest.is_file() else None
+        desired = (
+            merge_shared_setting(rel, existing, content)
+            if rel in SHARED_SETTINGS_FILES
+            else content
+        )
+        if existing != desired:
+            write_text_file(dest, desired, executable=is_executable_rel(rel))
             updated += 1
     print(f"Synced {len(files)} derived files ({updated} updated) in {target}")
     return 0
@@ -374,8 +385,17 @@ def cmd_check(target: Path) -> int:
         dest = safe_path(target, rel)
         if not dest.exists():
             missing.append(rel)
-        elif not dest.is_file() or dest.read_text(encoding="utf-8") != expected:
+        elif not dest.is_file():
             conflicts.append(rel)
+        else:
+            actual = dest.read_text(encoding="utf-8")
+            ok = (
+                shared_setting_satisfied(rel, actual, expected)
+                if rel in SHARED_SETTINGS_FILES
+                else (actual == expected)
+            )
+            if not ok:
+                conflicts.append(rel)
 
     if config_errors or stale_skills or conflicts or missing:
         for err in config_errors:
@@ -396,24 +416,29 @@ def cmd_install(source_root: Path, target: Path, force: bool, requested_packs: l
     packs = resolve_requested_packs(requested_packs, source_root, target)
     bundle = collect_install_bundle(source_root, packs)
     conflicts: list[str] = []
-    to_write: list[str] = []
+    to_write: dict[str, str] = {}
     for rel, content in sorted(bundle.items()):
         dest = safe_path(target, rel)
         if not dest.exists():
-            to_write.append(rel)
+            to_write[rel] = content
         elif rel in STATE_FILES:
             continue
+        elif rel in SHARED_SETTINGS_FILES and dest.is_file():
+            existing = dest.read_text(encoding="utf-8")
+            merged = merge_shared_setting(rel, existing, content)
+            if existing != merged:
+                to_write[rel] = merged
         elif not dest.is_file() or dest.read_text(encoding="utf-8") != content:
             if force:
-                to_write.append(rel)
+                to_write[rel] = content
             else:
                 conflicts.append(rel)
     if conflicts:
         for rel in conflicts:
             print(f"Conflict (use --force or merge manually): {rel}")
         return 1
-    for rel in to_write:
-        write_text_file(safe_path(target, rel), bundle[rel], executable=is_executable_rel(rel))
+    for rel, data in to_write.items():
+        write_text_file(safe_path(target, rel), data, executable=is_executable_rel(rel))
     pack_msg = f" (packs: {', '.join(packs)})" if packs else ""
     print(f"Installed {len(to_write)} files into {target} ({len(bundle)} total in kit){pack_msg}.")
     if not requested_packs and detect_mobile_signals(target):
@@ -462,7 +487,7 @@ def cmd_init(
         "- **Data & security rules**: Keep credentials, personal data, and raw logs out of commits and `.claude/` logs. Never bypass hooks (`--no-verify`).\n"
     )
     updated, count = re.subn(
-        r"## Project notes\n.*?(?=\nDescribe what actually ran)",
+        r"## Project notes\n.*?(?=\n(?:# |Describe what actually ran))",
         new_notes,
         text,
         count=1,

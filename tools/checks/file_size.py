@@ -13,7 +13,7 @@ import sys
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from tools.checks.config import find_repo_root, is_ignored_path, load_config
+from tools.checks.config import find_repo_root, is_ignored_path, load_config  # noqa: E402
 
 SOURCE_EXTENSIONS = {
     ".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs",

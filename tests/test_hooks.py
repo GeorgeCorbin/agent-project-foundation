@@ -108,6 +108,16 @@ class SafetyGateHookTests(unittest.TestCase):
             expected_rc=2,
         )
         self.assertEqual(cursor_out["permission"], "deny")
+        self.assertIn("user_message", cursor_out)
+        self.assertIn("agent_message", cursor_out)
+
+        codex_ask = run_hook_cli(
+            safety_gate,
+            ["--client", "codex"],
+            {"cwd": str(self.repo), "tool_name": "Bash", "tool_input": {"command": "wrangler deploy"}},
+            expected_rc=0,
+        )
+        self.assertEqual(codex_ask["hookSpecificOutput"]["permissionDecision"], "ask")
 
         auto_ag = run_hook_cli(
             safety_gate,
@@ -235,6 +245,18 @@ class PostEditHookTests(unittest.TestCase):
             )
             self.assertEqual(clean_out, {})
 
+            # Errored tool calls must never emit overwriteResult masking the failure
+            err_out = run_hook_cli(
+                post_edit_check,
+                ["--client", "antigravity"],
+                {
+                    "cwd": str(root),
+                    "error": "Target not found",
+                    "toolCall": {"name": "edit_file", "args": {"Path": str(broken)}},
+                },
+            )
+            self.assertEqual(err_out, {})
+
 
 class SessionAndStopHookTests(unittest.TestCase):
     def test_session_context_summarizes_tasks_for_both_clients(self) -> None:
@@ -295,6 +317,52 @@ class SessionAndStopHookTests(unittest.TestCase):
                 {"cwd": str(root), "terminationReason": "NO_TOOL_CALL", "continuationActive": False},
             )
             self.assertEqual(done_out, {})
+
+    def test_stop_gate_skips_cursor_loops_subagents_background_waits_and_questions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".claude").mkdir()
+            (root / ".claude/tasks.md").write_text("- [~] active\n- [?] review\n", encoding="utf-8")
+
+            # Cursor: loop_count=0 prompts once; loop_count>=1 and aborted stop cleanly
+            cur_0 = run_hook_cli(
+                stop_gate,
+                ["--client", "cursor"],
+                {"cwd": str(root), "hook_event_name": "stop", "status": "completed", "loop_count": 0},
+            )
+            self.assertIn("followup_message", cur_0)
+            cur_1 = run_hook_cli(
+                stop_gate,
+                ["--client", "cursor"],
+                {"cwd": str(root), "hook_event_name": "stop", "status": "completed", "loop_count": 1},
+            )
+            self.assertEqual(cur_1, {})
+            cur_abort = run_hook_cli(
+                stop_gate,
+                ["--client", "cursor"],
+                {"cwd": str(root), "hook_event_name": "stop", "status": "aborted", "loop_count": 0},
+            )
+            self.assertEqual(cur_abort, {})
+
+            # Subagent, background tasks (fullyIdle=False), and approval questions allow stopping
+            sub_out = run_hook_cli(
+                stop_gate,
+                ["--client", "claude"],
+                {"cwd": str(root), "agent_id": "sub-1", "agent_type": "reviewer"},
+            )
+            self.assertEqual(sub_out, {})
+            bg_out = run_hook_cli(
+                stop_gate,
+                ["--client", "antigravity"],
+                {"cwd": str(root), "terminationReason": "NO_TOOL_CALL", "fullyIdle": False},
+            )
+            self.assertEqual(bg_out, {})
+            ask_out = run_hook_cli(
+                stop_gate,
+                ["--client", "claude"],
+                {"cwd": str(root), "last_assistant_message": "May I add the zod dependency?"},
+            )
+            self.assertEqual(ask_out, {})
 
 
 if __name__ == "__main__":
