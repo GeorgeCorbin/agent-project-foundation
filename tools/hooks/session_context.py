@@ -20,7 +20,6 @@ from tools.hooks.adapter import (
     resolve_repo_hint,
 )
 
-
 _OPEN_TASK_RE = re.compile(r"^\s*[-*]\s+(\[[ ~?!]\])\s*(.*)$")
 _BULLET_PREFIX_RE = re.compile(r"^(?:[-*]|\d+[.)])\s+")
 _MAX_INLINED_ITEM_CHARS = 100
@@ -115,10 +114,11 @@ def build_summary(repo_root: Path) -> str:
     rules, total_rules = extract_standing_rules(repo_root)
 
     if active == 0 and total_rules == 0:
-        parts = [
+        empty_msg = (
             f"Workflow active ({repo_root.name}): tasks open=0, standing_rules=0 "
             "(logs empty — skip reading .claude/tasks.md and .claude/decisions.md)."
-        ]
+        )
+        parts = [empty_msg]
     else:
         status_line = (
             f"tasks open={active} (in_progress={counts['in_progress']}, "
