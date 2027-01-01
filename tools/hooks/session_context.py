@@ -21,6 +21,18 @@ from tools.hooks.adapter import (
 )
 
 
+_OPEN_TASK_RE = re.compile(r"^\s*[-*]\s+(\[[ ~?!]\])\s*(.*)$")
+_BULLET_PREFIX_RE = re.compile(r"^(?:[-*]|\d+[.)])\s+")
+_MAX_INLINED_ITEM_CHARS = 100
+
+
+def _clip(text: str, max_len: int = _MAX_INLINED_ITEM_CHARS) -> str:
+    collapsed = " ".join(text.split())
+    if len(collapsed) <= max_len:
+        return collapsed
+    return collapsed[: max_len - 3].rstrip() + "..."
+
+
 def summarize_tasks(repo_root: Path) -> dict[str, int]:
     counts = {"todo": 0, "in_progress": 0, "in_review": 0, "blocked": 0, "done": 0}
     tasks_path = repo_root / ".claude/tasks.md"
@@ -33,6 +45,57 @@ def summarize_tasks(repo_root: Path) -> dict[str, int]:
     counts["blocked"] = len(re.findall(r"^\s*[-*]\s+\[!\]", text, re.MULTILINE))
     counts["done"] = len(re.findall(r"^\s*[-*]\s+\[x\]", text, re.MULTILINE | re.IGNORECASE))
     return counts
+
+
+def extract_open_tasks(repo_root: Path, limit: int = 10) -> tuple[list[str], int]:
+    """Return up to `limit` trimmed open task lines and the total open count."""
+    tasks_path = repo_root / ".claude/tasks.md"
+    if not tasks_path.is_file():
+        return [], 0
+    text = tasks_path.read_text(encoding="utf-8", errors="ignore")
+    items: list[str] = []
+    total = 0
+    cap = max(limit, 0)
+    for line in text.splitlines():
+        match = _OPEN_TASK_RE.match(line)
+        if not match:
+            continue
+        total += 1
+        if len(items) < cap:
+            marker = match.group(1)
+            desc = " ".join(match.group(2).split())
+            raw = f"{marker} {desc}" if desc else marker
+            items.append(_clip(raw))
+    return items, total
+
+
+def extract_standing_rules(repo_root: Path, limit: int = 8) -> tuple[list[str], int]:
+    """Return up to `limit` standing rules from .claude/decisions.md and total count."""
+    decisions_path = repo_root / ".claude/decisions.md"
+    if not decisions_path.is_file():
+        return [], 0
+    text = decisions_path.read_text(encoding="utf-8", errors="ignore")
+    items: list[str] = []
+    total = 0
+    cap = max(limit, 0)
+    in_section = False
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not in_section:
+            if stripped.lower() == "## approved standing rules":
+                in_section = True
+            continue
+        if stripped.startswith("## "):
+            break
+        if not stripped or stripped.startswith("#"):
+            continue
+        cleaned = _BULLET_PREFIX_RE.sub("", stripped).strip()
+        if not cleaned or cleaned.lower() == "(none yet)":
+            continue
+        total += 1
+        if len(items) < cap:
+            items.append(_clip(cleaned))
+    return items, total
 
 
 def hooks_installed(repo_root: Path) -> bool:
@@ -49,15 +112,30 @@ def hooks_installed(repo_root: Path) -> bool:
 def build_summary(repo_root: Path) -> str:
     counts = summarize_tasks(repo_root)
     active = counts["todo"] + counts["in_progress"] + counts["in_review"] + counts["blocked"]
-    status_line = (
-        f"tasks open={active} (in_progress={counts['in_progress']}, "
-        f"in_review={counts['in_review']}, blocked={counts['blocked']})."
-    )
-    parts = [
-        f"Workflow active ({repo_root.name}):",
-        status_line,
-        "Read .claude/decisions.md and .claude/tasks.md before starting.",
-    ]
+    rules, total_rules = extract_standing_rules(repo_root)
+
+    if active == 0 and total_rules == 0:
+        parts = [
+            f"Workflow active ({repo_root.name}): tasks open=0, standing_rules=0 "
+            "(logs empty — skip reading .claude/tasks.md and .claude/decisions.md)."
+        ]
+    else:
+        status_line = (
+            f"tasks open={active} (in_progress={counts['in_progress']}, "
+            f"in_review={counts['in_review']}, blocked={counts['blocked']})."
+        )
+        parts = [f"Workflow active ({repo_root.name}):", status_line]
+        if active > 0:
+            open_tasks, total_open = extract_open_tasks(repo_root)
+            if open_tasks:
+                extra = total_open - len(open_tasks)
+                suffix = f" (+{extra} more in .claude/tasks.md)" if extra > 0 else ""
+                parts.append(f"Open tasks: {'; '.join(open_tasks)}{suffix}.")
+        if rules:
+            extra_rules = total_rules - len(rules)
+            suffix = f" (+{extra_rules} more in .claude/decisions.md)" if extra_rules > 0 else ""
+            parts.append(f"Standing rules: {'; '.join(rules)}{suffix}.")
+
     if (repo_root / ".git").exists() and not hooks_installed(repo_root):
         parts.append("Git hooks not installed yet: run `bash scripts/install-hooks.sh`.")
     return " ".join(parts)

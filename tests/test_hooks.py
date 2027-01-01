@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import io
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -213,8 +215,55 @@ class SafetyGateHookTests(unittest.TestCase):
         )
         self.assertEqual(sec_out["hookSpecificOutput"]["permissionDecision"], "deny")
 
+    def test_evaluate_payload_reuses_event_and_lazy_imports_secrets(self) -> None:
+        payload: dict[str, object] = {
+            "cwd": str(self.repo),
+            "toolCall": {"name": "run_command", "args": {"CommandLine": "git status"}},
+        }
+        decision, reason, client = safety_gate.evaluate_payload(payload, "auto", self.repo)
+        self.assertEqual((decision, reason, client), ("allow", "", "antigravity"))
+
+        stdin = io.StringIO(json.dumps(payload))
+        stdout = io.StringIO()
+        with (
+            patch(
+                "tools.hooks.safety_gate.normalize_payload",
+                wraps=safety_gate.normalize_payload,
+            ) as mock_norm,
+            patch("sys.stdin", stdin),
+            patch("sys.stdout", stdout),
+        ):
+            self.assertEqual(safety_gate.main(["--client", "antigravity"]), 0)
+        self.assertEqual(mock_norm.call_count, 1)
+
+        repo_root = Path(__file__).resolve().parents[1]
+        probe = (
+            "import json, sys; "
+            "from tools.hooks import safety_gate; "
+            f"p = json.loads({json.dumps(json.dumps(payload))}); "
+            "safety_gate.evaluate_payload(p, 'antigravity', "
+            f"__import__('pathlib').Path({str(self.repo)!r})); "
+            "print('tools.checks.secrets' in sys.modules)"
+        )
+        proc = subprocess.run(
+            [sys.executable, "-c", probe],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertEqual(proc.stdout.strip(), "False")
+
 
 class PostEditHookTests(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.streak_dir = tmp.name
+        patcher = patch("tools.hooks.post_edit_check.tempfile.gettempdir", return_value=tmp.name)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_warns_on_syntax_error_and_stays_silent_on_valid_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -257,6 +306,80 @@ class PostEditHookTests(unittest.TestCase):
             )
             self.assertEqual(err_out, {})
 
+    def test_fast_path_skips_read_and_git_for_non_py_json_under_budget(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "checks.json").write_text(
+                json.dumps({"fileSize": {"maxTokens": 10, "bytesPerToken": 4}}),
+                encoding="utf-8",
+            )
+            notes = root / "notes.md"
+            notes.write_text("# Notes\n", encoding="utf-8")
+            script = root / "app.ts"
+            script.write_text("export const x = 1;\n", encoding="utf-8")
+
+            # Seed a prior streak for notes.md and confirm fast-path clears it.
+            self.assertEqual(post_edit_check.record_edit_streak(root, "notes.md", True), 1)
+
+            read_paths: list[Path] = []
+            orig_read_text = Path.read_text
+
+            def tracking_read_text(self_path: Path, *args: object, **kwargs: object) -> str:
+                read_paths.append(self_path)
+                return orig_read_text(self_path, *args, **kwargs)  # type: ignore[arg-type]
+
+            with (
+                patch("tools.hooks.post_edit_check.check_file") as mock_check_file,
+                patch("subprocess.run") as mock_subproc,
+                patch.object(Path, "read_text", tracking_read_text),
+            ):
+                self.assertEqual(post_edit_check.inspect_edited_file(root, str(notes)), [])
+                self.assertEqual(post_edit_check.inspect_edited_file(root, str(script)), [])
+
+            mock_check_file.assert_not_called()
+            mock_subproc.assert_not_called()
+            self.assertNotIn(notes.resolve(), [p.resolve() for p in read_paths])
+            self.assertNotIn(script.resolve(), [p.resolve() for p in read_paths])
+
+            # Confirm streak was cleared to 0 by inspecting next warning streak count.
+            self.assertEqual(post_edit_check.record_edit_streak(root, "notes.md", True), 1)
+
+            # Non-.py/.json file over budget still runs file-size check.
+            big_md = root / "big.md"
+            big_md.write_text("word " * 30, encoding="utf-8")
+            big_warnings = post_edit_check.inspect_edited_file(root, str(big_md))
+            self.assertTrue(any("File-size budget exceeded" in w for w in big_warnings))
+
+    def test_anti_stall_circuit_breaker_and_reset_on_clean_edit(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            broken = root / "broken.py"
+            broken.write_text("def oops(:\n    pass\n", encoding="utf-8")
+
+            # Corrupted streak file must fail safe without crashing.
+            streak_file = post_edit_check._streak_file_path(root)
+            streak_file.write_text("{corrupt", encoding="utf-8")
+
+            w1 = post_edit_check.inspect_edited_file(root, str(broken))
+            w2 = post_edit_check.inspect_edited_file(root, str(broken))
+            w3 = post_edit_check.inspect_edited_file(root, str(broken))
+            self.assertFalse(any("Anti-stall circuit breaker" in w for w in w1))
+            self.assertFalse(any("Anti-stall circuit breaker" in w for w in w2))
+            self.assertIn(
+                "Anti-stall circuit breaker: broken.py failed post-edit checks "
+                "3 times in a row. Stop blind retries and report BLOCKED "
+                "(or route to debugger).",
+                w3,
+            )
+
+            broken.write_text("VALUE = 1\n", encoding="utf-8")
+            self.assertEqual(post_edit_check.inspect_edited_file(root, str(broken)), [])
+
+            broken.write_text("def oops(:\n    pass\n", encoding="utf-8")
+            w_after_reset = post_edit_check.inspect_edited_file(root, str(broken))
+            self.assertFalse(any("Anti-stall circuit breaker" in w for w in w_after_reset))
+            self.assertEqual(post_edit_check.record_edit_streak(root, "broken.py", False), 0)
+
 
 class SessionAndStopHookTests(unittest.TestCase):
     def test_session_context_summarizes_tasks_for_both_clients(self) -> None:
@@ -282,6 +405,99 @@ class SessionAndStopHookTests(unittest.TestCase):
                 {"cwd": str(root)},
             )
             self.assertIn("tasks open=3", claude_out["hookSpecificOutput"]["additionalContext"])
+
+    def test_session_context_empty_logs_skip_reading_message(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".claude").mkdir()
+            (root / ".claude/tasks.md").write_text("- [x] Done\n", encoding="utf-8")
+            (root / ".claude/decisions.md").write_text(
+                "# Decisions log\n\n## Approved standing rules\n\n(none yet)\n",
+                encoding="utf-8",
+            )
+            msg = session_context.build_summary(root)
+            self.assertIn("tasks open=0, standing_rules=0", msg)
+            self.assertIn("skip reading .claude/tasks.md and .claude/decisions.md", msg)
+            self.assertNotIn("Read .claude/decisions.md", msg)
+
+            (root / ".git").mkdir()
+            with patch("tools.hooks.session_context.hooks_installed", return_value=False):
+                msg_with_hook_hint = session_context.build_summary(root)
+            self.assertIn("scripts/install-hooks.sh", msg_with_hook_hint)
+
+    def test_session_context_inlines_tasks_and_rules_with_truncation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".claude").mkdir()
+            long_task = "Fix " + "very long description " * 8
+            task_lines = [
+                f"- [~] {long_task}",
+                "- [ ] Task 2",
+                "- [?] Task 3",
+                "- [!] Task 4",
+                *[f"- [ ] Task {i}" for i in range(5, 13)],
+                "- [x] Completed task ignored",
+            ]
+            (root / ".claude/tasks.md").write_text("\n".join(task_lines) + "\n", encoding="utf-8")
+            (root / ".claude/decisions.md").write_text(
+                "# Decisions\n\n"
+                "## Asks\n\n"
+                "| Date | Decision |\n\n"
+                "## Approved standing rules\n\n"
+                "(none yet)\n"
+                "- Always use pnpm\n"
+                "* Never skip tests\n"
+                "1. Prefer stdlib\n"
+                "Plain rule line\n"
+                "- Rule 5\n"
+                "- Rule 6\n"
+                "- Rule 7\n"
+                "- Rule 8\n"
+                "- Rule 9\n"
+                "- Rule 10\n\n"
+                "## Other section\n\n"
+                "- Ignored trailing note\n",
+                encoding="utf-8",
+            )
+
+            tasks, total_tasks = session_context.extract_open_tasks(root)
+            self.assertEqual(total_tasks, 12)
+            self.assertEqual(len(tasks), 10)
+            self.assertLessEqual(len(tasks[0]), 100)
+            self.assertTrue(tasks[0].endswith("..."))
+
+            rules, total_rules = session_context.extract_standing_rules(root)
+            self.assertEqual(total_rules, 10)
+            self.assertEqual(len(rules), 8)
+            self.assertEqual(rules[0], "Always use pnpm")
+            self.assertEqual(rules[2], "Prefer stdlib")
+            self.assertEqual(rules[3], "Plain rule line")
+
+            summary = session_context.build_summary(root)
+            self.assertIn("tasks open=12", summary)
+            self.assertIn("Open tasks:", summary)
+            self.assertIn("(+2 more in .claude/tasks.md)", summary)
+            self.assertIn("Standing rules: Always use pnpm; Never skip tests;", summary)
+            self.assertIn("(+2 more in .claude/decisions.md)", summary)
+            self.assertNotIn("Ignored trailing note", summary)
+            self.assertNotIn("Read .claude/decisions.md", summary)
+
+    def test_session_context_rules_only_without_open_tasks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".claude").mkdir()
+            (root / ".claude/tasks.md").write_text("- [x] All done\n", encoding="utf-8")
+            (root / ".claude/decisions.md").write_text(
+                "## Approved standing rules\n\n- Use uv\n- Keep files small\n",
+                encoding="utf-8",
+            )
+            summary = session_context.build_summary(root)
+            self.assertIn("tasks open=0", summary)
+            self.assertIn("Standing rules: Use uv; Keep files small.", summary)
+            self.assertNotIn("Open tasks:", summary)
+            self.assertNotIn("skip reading", summary)
+            self.assertNotIn("(none yet)", summary)
+            self.assertNotIn("+", summary)
 
     def test_stop_gate_continues_once_when_tasks_active_and_respects_continuation_flag(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
